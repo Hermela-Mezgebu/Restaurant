@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  Suspense,
   useCallback,
   useEffect,
   useState,
@@ -352,7 +353,7 @@ function RestaurantGridCard({
 // PAGE
 // ============================================================
 
-export default function RestaurantsPage() {
+function RestaurantsContent() {
   const searchParams =
     useSearchParams();
 
@@ -1225,5 +1226,23 @@ const fetchRestaurants = useCallback(async () => {
    
 
     </div>
+  );
+}
+
+// ============================================================
+// PAGE WRAPPER
+// ============================================================
+
+export default function RestaurantsPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="min-h-screen bg-stone-50 text-stone-500 dark:bg-stone-950 dark:text-stone-400 flex items-center justify-center">
+          Loading restaurants...
+        </div>
+      }
+    >
+      <RestaurantsContent />
+    </Suspense>
   );
 }
