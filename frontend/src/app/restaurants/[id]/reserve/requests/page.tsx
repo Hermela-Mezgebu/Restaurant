@@ -2,8 +2,13 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
-import { apiFetch } from '@/lib/api';
 import { getToken } from '@/lib/auth';
+import DemoModeBanner from '@/components/common/DemoModeBanner';
+import MaterialIcon from '@/components/common/MaterialIcon';
+import {
+  fetchRestaurantById,
+  fetchRestaurantTables,
+} from '@/lib/restaurantService';
 
 interface Restaurant {
   id: number;
@@ -131,8 +136,8 @@ const addons = [
   },
 ] as const;
 
-const logo =
-  'https://lh3.googleusercontent.com/aida/AEtjO1VmiDA6kGweXDO2uMwdqC1f5e9YN0GTQDKd9-UObpJ06dvmq89ZaNRhRxH3AxctZOAa5kIwjZU-_0tU0f0fMLzewvaEHzU1us2hYmULtN0LFE417dAC6GciXT0MS48A7Icl-7E1gqWGrmf7WeITtFv9E_VMOWOhikyCJ0n6WlrANnFJ22VSlfQnIQfg52HUMokEC7yNsnGUyhkKm-8bB9b8Zecl57kylrakP7q98zPEW5VRXCphSP2AW30';
+const fallbackAddonImage =
+  'https://images.unsplash.com/photo-1511920170033-f8396924c348?auto=format&fit=crop&w=600&q=80';
 
 function tableLabel(table: Table | null) {
   if (!table) {
@@ -229,6 +234,7 @@ export default function RequestsPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [isDemoMode, setIsDemoMode] = useState(false);
 
   /*
    * --------------------------------------------------------------------------
@@ -260,25 +266,21 @@ export default function RequestsPage() {
 
     const load = async () => {
       try {
-        const [restaurantResponse, tablesResponse] =
+        const [restaurantResult, tablesResult] =
           await Promise.all([
-            apiFetch<RestaurantResponse>(
-              `/restaurants/${restaurantId}`,
-            ),
-
-            apiFetch<TableResponse>(
-              `/restaurants/${restaurantId}/tables`,
-            ),
+            fetchRestaurantById(restaurantId),
+            fetchRestaurantTables(restaurantId),
           ]);
 
-        setRestaurant(restaurantResponse.data ?? null);
+        setRestaurant((restaurantResult.restaurant as Restaurant) ?? null);
 
         const selected =
-          (tablesResponse.data ?? []).find(
+          (tablesResult.tables as unknown as Table[]).find(
             (item) => item.id === tableId,
           ) ?? null;
 
         setTable(selected);
+        setIsDemoMode(restaurantResult.isDemo || tablesResult.isDemo);
 
         setCustomization(
           readCustomization(restaurantId, tableId),
@@ -412,14 +414,8 @@ export default function RequestsPage() {
         total: String(total),
       });
 
-      /*
-       * STEP 4
-       *
-       * Recommended route:
-       * /restaurants/[id]/book/payment
-       */
       router.push(
-        `/restaurants/${restaurantId}/book/payment?${query.toString()}`,
+        `/restaurants/${restaurantId}/reserve/payment?${query.toString()}`,
       );
     } catch {
       setError('Unable to save your request details.');
@@ -434,7 +430,7 @@ export default function RequestsPage() {
    */
 
   const backUrl =
-    `/restaurants/${restaurantId}/book/occasion` +
+    `/restaurants/${restaurantId}/reserve/occasion` +
     `?restaurant_id=${restaurantId}` +
     `&table_id=${tableId}` +
     `&date=${encodeURIComponent(date)}` +
@@ -449,7 +445,7 @@ export default function RequestsPage() {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-surface flex items-center justify-center font-body-md text-on-surface-variant">
+      <div className="bg-surface py-24 flex items-center justify-center font-body-md text-on-surface-variant">
         Loading your reservation workspace…
       </div>
     );
@@ -462,53 +458,20 @@ export default function RequestsPage() {
    */
 
   return (
-    <div className="min-h-screen bg-surface font-body-md text-on-surface antialiased">
-      {/* ------------------------------------------------------------------ */}
-      {/* HEADER */}
-      {/* ------------------------------------------------------------------ */}
-
-      <header className="fixed top-0 w-full z-50 bg-surface/90 backdrop-blur-xl shadow-[0_1px_8px_rgba(0,0,0,0.04)]">
-        <div className="h-20 w-full px-container-padding-mobile lg:px-container-padding-desktop flex items-center justify-between">
-          <a
-            className="flex items-center gap-3 group"
-            href={`/restaurants/${restaurantId}`}
-          >
-            <img
-              alt="DINEET logo"
-              className="h-8 w-auto object-contain"
-              src={logo}
-            />
-
-            <span className="font-headline-sm text-headline-sm text-primary tracking-tight">
-              DINEET
-            </span>
-          </a>
-
-          <div className="flex items-center gap-stack-sm">
-            <div className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-full bg-surface-container-low text-on-surface-variant">
-              <span className="material-symbols-outlined text-[18px] text-secondary">
-                location_on
-              </span>
-
-              <span className="font-label-sm text-label-sm tracking-wide">
-                Addis Ababa
-              </span>
-            </div>
-
-            <div className="w-8 h-8 rounded-full bg-primary flex items-center justify-center">
-              <span className="material-symbols-outlined text-on-primary text-[18px]">
-                person
-              </span>
-            </div>
-          </div>
+    <div className="bg-surface font-body-md text-on-surface antialiased">
+      {isDemoMode && (
+        <div className="w-full max-w-6xl mx-auto px-container-padding-mobile lg:px-container-padding-desktop pt-4">
+          <DemoModeBanner
+            message="Demo Mode: Previewing dietary & special requests while the backend is offline."
+          />
         </div>
-      </header>
+      )}
 
       {/* ------------------------------------------------------------------ */}
-      {/* MAIN */}
+      {/* MAIN                                                               */}
       {/* ------------------------------------------------------------------ */}
 
-      <main className="w-full pt-20 bg-surface min-h-screen">
+      <div className="w-full bg-surface">
         <section className="w-full px-container-padding-mobile lg:px-container-padding-desktop pb-24">
           {/* -------------------------------------------------------------- */}
           {/* PROGRESS */}
@@ -545,9 +508,7 @@ export default function RequestsPage() {
                       }`}
                     >
                       {completed ? (
-                        <span className="material-symbols-outlined text-[18px]">
-                          check
-                        </span>
+                        <MaterialIcon name="check" className="h-4 w-4 text-[18px]" />
                       ) : (
                         <span className="font-label-md text-label-md">
                           {icon}
@@ -599,9 +560,7 @@ export default function RequestsPage() {
             </div>
 
             <div className="flex items-center gap-2 bg-surface-container-low px-4 py-2 rounded-full self-start md:self-auto">
-              <span className="material-symbols-outlined text-secondary text-[20px]">
-                restaurant_menu
-              </span>
+              <MaterialIcon name="restaurant_menu" className="h-4 w-4 text-secondary text-[20px]" />
 
               <span className="font-label-md text-label-md text-primary">
                 {restaurant?.name ?? 'Restaurant'}
@@ -637,9 +596,7 @@ export default function RequestsPage() {
                 <div className="flex items-start justify-between gap-4">
                   <div>
                     <div className="flex items-center gap-2">
-                      <span className="material-symbols-outlined text-primary text-[22px]">
-                        eco
-                      </span>
+                      <MaterialIcon name="eco" className="h-4 w-4 text-primary text-[22px]" />
 
                       <h2 className="font-headline-sm text-headline-sm text-primary">
                         Dietary Considerations &amp; Fasting (Tsom)
@@ -693,9 +650,7 @@ export default function RequestsPage() {
                             }`}
                           >
                             {selected && (
-                              <span className="material-symbols-outlined text-on-primary text-[16px]">
-                                check
-                              </span>
+                              <MaterialIcon name="check" className="h-4 w-4 text-on-primary text-[16px]" />
                             )}
                           </div>
 
@@ -721,9 +676,7 @@ export default function RequestsPage() {
 
               <div className="bg-surface-container-lowest p-6 sm:p-8 rounded-xl shadow-sm space-y-6">
                 <div className="flex items-center gap-2">
-                  <span className="material-symbols-outlined text-secondary text-[22px]">
-                    star
-                  </span>
+                  <MaterialIcon name="star" className="h-4 w-4 text-secondary text-[22px]" />
 
                   <h2 className="font-headline-sm text-headline-sm text-primary">
                     Curated Experience Upgrades
@@ -786,9 +739,10 @@ export default function RequestsPage() {
                               : 'bg-surface-container-highest text-primary hover:bg-primary-container hover:text-on-primary'
                           }`}
                         >
-                          <span className="material-symbols-outlined text-[18px]">
-                            {selected ? 'check' : 'add'}
-                          </span>
+                          <MaterialIcon
+                            name={selected ? 'check' : 'add'}
+                            className="h-[18px] w-[18px]"
+                          />
 
                           <span>
                             {selected ? 'Included' : 'Add'}
@@ -806,9 +760,7 @@ export default function RequestsPage() {
 
               <div className="bg-surface-container-lowest p-6 sm:p-8 rounded-xl shadow-sm space-y-4">
                 <div className="flex items-center gap-2">
-                  <span className="material-symbols-outlined text-primary text-[22px]">
-                    edit_note
-                  </span>
+                  <MaterialIcon name="edit_note" className="h-4 w-4 text-primary text-[22px]" />
 
                   <h2 className="font-headline-sm text-headline-sm text-primary">
                     Special Instructions for the Kitchen &amp; Server
@@ -850,9 +802,7 @@ export default function RequestsPage() {
 
               <div className="bg-surface-container-lowest p-6 sm:p-8 rounded-xl shadow-sm space-y-4">
                 <div className="flex items-center gap-2">
-                  <span className="material-symbols-outlined text-primary text-[22px]">
-                    accessible
-                  </span>
+                  <MaterialIcon name="accessible" className="h-4 w-4 text-primary text-[22px]" />
 
                   <h2 className="font-headline-sm text-headline-sm text-primary">
                     Accessibility &amp; Seating Requirements
@@ -918,9 +868,7 @@ export default function RequestsPage() {
                   </h3>
 
                   <p className="font-body-md text-body-md text-on-surface-variant flex items-center gap-1 text-sm">
-                    <span className="material-symbols-outlined text-[16px] text-secondary">
-                      location_on
-                    </span>
+                    <MaterialIcon name="location_on" className="h-4 w-4 text-[16px] text-secondary" />
 
                     {[
                       restaurant?.address,
@@ -1086,9 +1034,7 @@ export default function RequestsPage() {
                   </div>
 
                   <p className="font-label-sm text-label-sm text-on-surface-variant flex items-center gap-1 mt-1">
-                    <span className="material-symbols-outlined text-[14px] text-surface-tint">
-                      verified_user
-                    </span>
+                    <MaterialIcon name="verified_user" className="h-4 w-4 text-[14px] text-surface-tint" />
 
                     Deposit and add-ons shown from this booking
                     selection.
@@ -1112,9 +1058,7 @@ export default function RequestsPage() {
                         : 'Continue to Deposit & Payment'}
                     </span>
 
-                    <span className="material-symbols-outlined text-[18px]">
-                      arrow_forward
-                    </span>
+                    <MaterialIcon name="arrow_forward" className="h-4 w-4 text-[18px]" />
                   </button>
 
                   <button
@@ -1122,9 +1066,7 @@ export default function RequestsPage() {
                     onClick={() => router.push(backUrl)}
                     className="w-full py-2.5 px-4 text-center font-label-md text-label-md text-on-surface-variant hover:text-primary transition-colors flex items-center justify-center gap-1"
                   >
-                    <span className="material-symbols-outlined text-[16px]">
-                      arrow_back
-                    </span>
+                    <MaterialIcon name="arrow_back" className="h-4 w-4 text-[16px]" />
 
                     <span>Back to Occasion</span>
                   </button>
@@ -1136,9 +1078,7 @@ export default function RequestsPage() {
 
                 <div className="pt-4 flex items-center justify-around text-center text-on-surface-variant/80">
                   <div className="flex flex-col items-center">
-                    <span className="material-symbols-outlined text-[20px] text-secondary">
-                      workspace_premium
-                    </span>
+                    <MaterialIcon name="workspace_premium" className="h-4 w-4 text-[20px] text-secondary" />
 
                     <span className="font-label-sm text-[11px] mt-1">
                       DINEET Verified
@@ -1148,9 +1088,7 @@ export default function RequestsPage() {
                   <div className="w-px h-6 bg-surface-container-high" />
 
                   <div className="flex flex-col items-center">
-                    <span className="material-symbols-outlined text-[20px] text-primary">
-                      security
-                    </span>
+                    <MaterialIcon name="security" className="h-4 w-4 text-[20px] text-primary" />
 
                     <span className="font-label-sm text-[11px] mt-1">
                       Instant Hold
@@ -1160,9 +1098,7 @@ export default function RequestsPage() {
                   <div className="w-px h-6 bg-surface-container-high" />
 
                   <div className="flex flex-col items-center">
-                    <span className="material-symbols-outlined text-[20px] text-tertiary">
-                      dinner_dining
-                    </span>
+                    <MaterialIcon name="dinner_dining" className="h-4 w-4 text-[20px] text-tertiary" />
 
                     <span className="font-label-sm text-[11px] mt-1">
                       Direct Kitchen Sync
@@ -1176,9 +1112,7 @@ export default function RequestsPage() {
               {/* ---------------------------------------------------------- */}
 
               <div className="p-4 rounded-lg bg-surface-container-low flex items-start gap-3">
-                <span className="material-symbols-outlined text-secondary text-[20px]">
-                  support_agent
-                </span>
+                <MaterialIcon name="support_agent" className="h-4 w-4 text-secondary text-[20px]" />
 
                 <div>
                   <h4 className="font-label-md text-label-md text-primary">
@@ -1195,83 +1129,7 @@ export default function RequestsPage() {
             </aside>
           </div>
         </section>
-      </main>
-
-      {/* ------------------------------------------------------------------ */}
-      {/* FOOTER */}
-      {/* ------------------------------------------------------------------ */}
-
-      <footer className="w-full bg-surface-container-low mt-stack-lg">
-        <div className="w-full px-container-padding-mobile lg:px-container-padding-desktop py-stack-lg">
-          <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-stack-md pb-stack-md">
-            <div className="space-y-2">
-              <div className="flex items-center gap-3">
-                <img
-                  alt="DINEET logo"
-                  className="h-6 w-auto object-contain"
-                  src={logo}
-                />
-
-                <span className="font-headline-sm text-headline-sm text-primary tracking-tight">
-                  DINEET
-                </span>
-              </div>
-
-              <p className="font-body-md text-body-md text-secondary italic">
-                Ethiopian Hospitality Reimagined
-              </p>
-            </div>
-
-            <nav className="flex flex-wrap items-center gap-stack-sm lg:gap-stack-md">
-              <a
-                className="font-label-md text-label-md text-on-surface-variant hover:text-primary transition-colors"
-                href="#"
-              >
-                About
-              </a>
-
-              <a
-                className="font-label-md text-label-md text-on-surface-variant hover:text-primary transition-colors"
-                href="#"
-              >
-                For Restaurants
-              </a>
-
-              <a
-                className="font-label-md text-label-md text-on-surface-variant hover:text-primary transition-colors"
-                href="#"
-              >
-                Contact
-              </a>
-
-              <a
-                className="font-label-md text-label-md text-on-surface-variant hover:text-primary transition-colors"
-                href="#"
-              >
-                Privacy
-              </a>
-
-              <a
-                className="font-label-md text-label-md text-on-surface-variant hover:text-primary transition-colors"
-                href="#"
-              >
-                Terms
-              </a>
-            </nav>
-          </div>
-
-          <div className="pt-stack-sm flex flex-col sm:flex-row justify-between items-center gap-stack-sm text-on-surface-variant">
-            <span className="font-label-sm text-label-sm">
-              © 2024 DINEET Hospitality Technologies. All rights
-              reserved.
-            </span>
-
-            <span className="font-label-sm text-label-sm">
-              Addis Ababa, Ethiopia
-            </span>
-          </div>
-        </div>
-      </footer>
+      </div>
     </div>
   );
 }

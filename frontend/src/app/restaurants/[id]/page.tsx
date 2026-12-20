@@ -16,7 +16,15 @@ import {
   FiUsers,
   FiX,
 } from "react-icons/fi";
-import { apiFetch } from "@/lib/api";
+import { apiFetch, isBackendUnavailableError } from "@/lib/api";
+import DemoModeBanner from "@/components/common/DemoModeBanner";
+import { siteConfig } from "@/config/site";
+import {
+  fetchRestaurantAvailability,
+  fetchRestaurantById,
+  fetchRestaurantMenu,
+  fetchRestaurantReviews,
+} from "@/lib/restaurantService";
 
 type Restaurant = {
   id: number;
@@ -348,6 +356,9 @@ export default function RestaurantDetailPage() {
   const [error, setError] =
     useState("");
 
+  const [isDemoMode, setIsDemoMode] =
+    useState(false);
+
   /*
    * ============================================================
    * RESERVATION STATE
@@ -470,72 +481,16 @@ export default function RestaurantDetailPage() {
         setLoading(true);
         setError("");
 
-        let loadedRestaurant: Restaurant | null =
-          null;
+        const result = await fetchRestaurantById(
+          String(restaurantId)
+        );
 
-        try {
-          const response =
-            await apiFetch<any>(
-              `/restaurants/${encodeURIComponent(
-                String(restaurantId)
-              )}`
-            );
-
-          const data = response?.data;
-
-          if (
-            data &&
-            !Array.isArray(data) &&
-            !Array.isArray(data.data)
-          ) {
-            loadedRestaurant = data;
-          } else if (
-            Array.isArray(data?.data)
-          ) {
-            loadedRestaurant =
-              data.data.find(
-                (item: Restaurant) =>
-                  String(item.id) ===
-                  String(restaurantId)
-              ) || null;
-          }
-        } catch (detailError) {
-          console.warn(
-            "Restaurant detail request failed.",
-            detailError
-          );
+        if (!result.restaurant) {
+          throw new Error("Restaurant not found.");
         }
 
-        if (!loadedRestaurant) {
-          const response =
-            await apiFetch<any>(
-              `/restaurants?per_page=100&page=1`
-            );
-
-          const data = response?.data;
-
-          const restaurants: Restaurant[] =
-            Array.isArray(data)
-              ? data
-              : Array.isArray(data?.data)
-                ? data.data
-                : [];
-
-          loadedRestaurant =
-            restaurants.find(
-              (item) =>
-                String(item.id) ===
-                String(restaurantId)
-            ) || null;
-        }
-
-        if (!loadedRestaurant) {
-          throw new Error(
-            "Restaurant not found."
-          );
-        }
-
-        setRestaurant(loadedRestaurant);
+        setRestaurant(result.restaurant as Restaurant);
+        setIsDemoMode(result.isDemo);
       } catch (err) {
         console.error(err);
 
@@ -559,32 +514,27 @@ export default function RestaurantDetailPage() {
    */
 
   useEffect(() => {
-    if (!restaurantId) return;
+    if (!restaurantId || loading || !restaurant) return;
 
     async function loadMenu() {
       try {
         setMenuLoading(true);
 
-        const response =
-          await apiFetch<any>(
-            `/restaurants/${restaurantId}/menu`
-          );
+        const result = await fetchRestaurantMenu(
+          String(restaurantId),
+          { forceDemo: isDemoMode }
+        );
 
-        setMenuItems(
-          normalizeArray(response?.data)
-        );
+        setMenuItems(result.menuItems as MenuItem[]);
       } catch (err) {
-        console.error(
-          "Menu error:",
-          err
-        );
+        console.warn("Menu error:", err);
       } finally {
         setMenuLoading(false);
       }
     }
 
     loadMenu();
-  }, [restaurantId]);
+  }, [restaurantId, loading, restaurant, isDemoMode]);
 
   /*
    * ============================================================
@@ -593,32 +543,27 @@ export default function RestaurantDetailPage() {
    */
 
   useEffect(() => {
-    if (!restaurantId) return;
+    if (!restaurantId || loading || !restaurant) return;
 
     async function loadReviews() {
       try {
         setReviewLoading(true);
 
-        const response =
-          await apiFetch<any>(
-            `/restaurants/${restaurantId}/reviews`
-          );
+        const result = await fetchRestaurantReviews(
+          String(restaurantId),
+          { forceDemo: isDemoMode }
+        );
 
-        setReviews(
-          normalizeArray(response?.data)
-        );
+        setReviews(result.reviews as Review[]);
       } catch (err) {
-        console.error(
-          "Review error:",
-          err
-        );
+        console.warn("Review error:", err);
       } finally {
         setReviewLoading(false);
       }
     }
 
     loadReviews();
-  }, [restaurantId]);
+  }, [restaurantId, loading, restaurant, isDemoMode]);
 
   /*
    * ============================================================
@@ -634,6 +579,8 @@ export default function RestaurantDetailPage() {
   useEffect(() => {
     if (
       !restaurantId ||
+      loading ||
+      !restaurant ||
       !reservationDate ||
       !partySize
     ) {
@@ -645,25 +592,16 @@ export default function RestaurantDetailPage() {
         setAvailabilityLoading(true);
         setAvailabilityError("");
 
-        const query =
-          new URLSearchParams({
+        const result = await fetchRestaurantAvailability(
+          String(restaurantId),
+          {
             date: reservationDate,
-            party_size: String(partySize),
-          });
+            party_size: partySize,
+            forceDemo: isDemoMode,
+          }
+        );
 
-        const response =
-          await apiFetch<any>(
-            `/restaurants/${restaurantId}/availability?${query.toString()}`
-          );
-
-        const data = response?.data;
-
-        const rawSlots: AvailabilitySlot[] =
-          Array.isArray(data?.slots)
-            ? data.slots
-            : Array.isArray(data)
-              ? data
-              : [];
+        const rawSlots = result.slots as AvailabilitySlot[];
 
         /*
          * Get available times.
@@ -834,7 +772,7 @@ export default function RestaurantDetailPage() {
           return tables[0]?.id || null;
         });
       } catch (err) {
-        console.error(
+        console.warn(
           "Availability error:",
           err
         );
@@ -857,6 +795,9 @@ export default function RestaurantDetailPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     restaurantId,
+    loading,
+    restaurant,
+    isDemoMode,
     reservationDate,
     partySize,
   ]);
@@ -1160,6 +1101,13 @@ export default function RestaurantDetailPage() {
       return;
     }
 
+    if (isDemoMode) {
+      setBookingError(
+        "Demo Mode: Reservations cannot be saved to the database while the backend server is offline. Please start the Laravel backend and retry."
+      );
+      return;
+    }
+
     try {
       setBookingLoading(true);
       setBookingError("");
@@ -1417,9 +1365,11 @@ export default function RestaurantDetailPage() {
       );
 
       setBookingError(
-        err instanceof Error
-          ? err.message
-          : "Unable to create reservation."
+        isBackendUnavailableError(err)
+          ? "Backend server is currently unreachable. Reservation was not saved."
+          : err instanceof Error
+            ? err.message
+            : "Unable to create reservation."
       );
     } finally {
       setBookingLoading(false);
@@ -1434,11 +1384,11 @@ export default function RestaurantDetailPage() {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#fcf9f8] flex items-center justify-center">
+      <div className="min-h-screen bg-[var(--page-background)] flex items-center justify-center">
         <div className="text-center">
-          <div className="mx-auto mb-4 h-10 w-10 animate-spin rounded-full border-4 border-[#01261f] border-t-transparent" />
+          <div className="mx-auto mb-4 h-10 w-10 animate-spin rounded-full border-4 border-[var(--brand-primary)] border-t-transparent" />
 
-          <p className="text-[#414846]">
+          <p className="text-[var(--text-secondary)]">
             Loading restaurant...
           </p>
         </div>
@@ -1454,24 +1404,24 @@ export default function RestaurantDetailPage() {
 
   if (error || !restaurant) {
     return (
-      <div className="min-h-screen bg-[#fcf9f8] flex items-center justify-center px-6">
+      <div className="min-h-screen bg-[var(--page-background)] flex items-center justify-center px-6">
         <div className="max-w-md text-center">
           <div className="mb-4 text-5xl">
             🍽️
           </div>
 
-          <h1 className="font-[var(--font-playfair)] text-3xl font-bold text-[#01261f]">
+          <h1 className="font-[var(--font-playfair)] text-3xl font-bold text-[var(--brand-primary)]">
             Restaurant not found
           </h1>
 
-          <p className="mt-3 text-[#414846]">
+          <p className="mt-3 text-[var(--text-secondary)]">
             {error ||
               "We couldn't find this restaurant."}
           </p>
 
           <Link
             href="/restaurants"
-            className="mt-6 inline-flex rounded-full bg-[#01261f] px-6 py-3 font-semibold text-white"
+            className="mt-6 inline-flex rounded-full bg-[var(--brand-primary)] px-6 py-3 font-semibold text-white"
           >
             Back to restaurants
           </Link>
@@ -1487,8 +1437,15 @@ export default function RestaurantDetailPage() {
    */
 
   return (
-    <div className="min-h-screen bg-[#fcf9f8] text-[#1c1b1b] antialiased">
-      <main className="pb-24 md:pt-[88px] md:pb-0">
+    <div className="bg-[var(--page-background)] text-[var(--text-primary)] antialiased">
+      <div className="pb-24 md:pt-6 md:pb-12">
+        {isDemoMode && (
+          <div className="mx-auto w-full max-w-[1600px] px-5 pt-4 md:px-16">
+            <DemoModeBanner
+              message={`Demo Mode: Showing sample details for ${restaurant.name}. Live reservations require the Laravel backend.`}
+            />
+          </div>
+        )}
 
         {/* HERO */}
         <section className="mx-auto w-full max-w-[1600px] px-5 pb-12 pt-6 md:px-16">
@@ -1502,7 +1459,7 @@ export default function RestaurantDetailPage() {
                   className="h-full w-full object-cover transition duration-700 group-hover:scale-105"
                 />
               ) : (
-                <div className="flex h-full w-full items-center justify-center bg-[#e5e2e1]">
+                <div className="flex h-full w-full items-center justify-center bg-[var(--border-subtle)]">
                   <span className="text-6xl">
                     🍽️
                   </span>
@@ -1523,7 +1480,7 @@ export default function RestaurantDetailPage() {
                       className="h-full w-full object-cover transition duration-700 group-hover:scale-105"
                     />
                   ) : (
-                    <div className="h-full w-full bg-[#e5e2e1]" />
+                    <div className="h-full w-full bg-[var(--border-subtle)]" />
                   )}
                 </div>
               )
@@ -1537,7 +1494,7 @@ export default function RestaurantDetailPage() {
                   className="h-full w-full object-cover"
                 />
               ) : (
-                <div className="h-full w-full bg-[#e5e2e1]" />
+                <div className="h-full w-full bg-[var(--border-subtle)]" />
               )}
 
               {photos.length > 4 && (
@@ -1555,9 +1512,9 @@ export default function RestaurantDetailPage() {
           <div className="space-y-12 pb-12 lg:col-span-8">
 
             {/* HEADER */}
-            <section className="border-b border-[#e5e2e1] pb-8">
+            <section className="border-b border-[var(--border-subtle)] pb-8">
               <div className="mb-2 flex items-center gap-3">
-                <h1 className="font-[var(--font-playfair)] text-4xl font-bold tracking-tight text-[#01261f] md:text-5xl">
+                <h1 className="font-[var(--font-playfair)] text-4xl font-bold tracking-tight text-[var(--brand-primary)] md:text-5xl">
                   {restaurant.name}
                 </h1>
 
@@ -1571,13 +1528,13 @@ export default function RestaurantDetailPage() {
                 )}
               </div>
 
-              <div className="flex flex-wrap items-center gap-3 text-sm text-[#414846] md:text-base">
+              <div className="flex flex-wrap items-center gap-3 text-sm text-[var(--text-secondary)] md:text-base">
                 <div className="flex items-center gap-1">
-                  <span className="text-[#cba72f]">
+                  <span className="text-[var(--brand-accent)]">
                     ★
                   </span>
 
-                  <span className="font-semibold text-[#1c1b1b]">
+                  <span className="font-semibold text-[var(--text-primary)]">
                     {formatRating(
                       averageReview
                     )}
@@ -1623,7 +1580,7 @@ export default function RestaurantDetailPage() {
                 ].map((tag) => (
                   <span
                     key={tag}
-                    className="rounded-full border border-[#717976] px-4 py-2 text-xs font-medium text-[#414846]"
+                    className="rounded-full border border-[var(--text-muted)] px-4 py-2 text-xs font-medium text-[var(--text-secondary)]"
                   >
                     {tag}
                   </span>
@@ -1633,11 +1590,11 @@ export default function RestaurantDetailPage() {
 
             {/* ABOUT */}
             <section>
-              <h2 className="mb-4 font-[var(--font-playfair)] text-3xl font-semibold text-[#01261f]">
+              <h2 className="mb-4 font-[var(--font-playfair)] text-3xl font-semibold text-[var(--brand-primary)]">
                 About
               </h2>
 
-              <p className="text-lg leading-relaxed text-[#414846]">
+              <p className="text-lg leading-relaxed text-[var(--text-secondary)]">
                 {restaurant.description ||
                   `${restaurant.name} offers a memorable dining experience with carefully prepared dishes, welcoming service, and a comfortable atmosphere.`}
               </p>
@@ -1646,13 +1603,13 @@ export default function RestaurantDetailPage() {
             {/* MENU */}
             <section>
               <div className="mb-6 flex items-center justify-between">
-                <h2 className="font-[var(--font-playfair)] text-3xl font-semibold text-[#01261f]">
+                <h2 className="font-[var(--font-playfair)] text-3xl font-semibold text-[var(--brand-primary)]">
                   Featured Menu
                 </h2>
 
                 <Link
                   href={`/restaurants/${restaurant.id}/menu`}
-                  className="font-semibold text-[#01261f] hover:underline"
+                  className="font-semibold text-[var(--brand-primary)] hover:underline"
                 >
                   View Full Menu
                 </Link>
@@ -1664,14 +1621,14 @@ export default function RestaurantDetailPage() {
                     (item) => (
                       <div
                         key={item}
-                        className="h-80 animate-pulse rounded-xl bg-[#ebe7e7]"
+                        className="h-80 animate-pulse rounded-xl bg-[var(--surface-subtle)]"
                       />
                     )
                   )}
                 </div>
               ) : featuredMenu.length ===
                 0 ? (
-                <div className="rounded-xl border border-[#e5e2e1] bg-white p-8 text-center">
+                <div className="rounded-xl border border-[var(--border-subtle)] bg-white p-8 text-center">
                   No menu items available yet.
                 </div>
               ) : (
@@ -1687,9 +1644,9 @@ export default function RestaurantDetailPage() {
                       return (
                         <div
                           key={item.id}
-                          className="overflow-hidden rounded-xl border border-[#e5e2e1] bg-white"
+                          className="overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-white"
                         >
-                          <div className="h-48 bg-[#e5e2e1]">
+                          <div className="h-48 bg-[var(--border-subtle)]">
                             {image ? (
                               <img
                                 src={image}
@@ -1707,7 +1664,7 @@ export default function RestaurantDetailPage() {
 
                           <div className="p-6">
                             <div className="flex justify-between gap-4">
-                              <h3 className="font-[var(--font-playfair)] text-xl font-semibold text-[#01261f]">
+                              <h3 className="font-[var(--font-playfair)] text-xl font-semibold text-[var(--brand-primary)]">
                                 {item.name}
                               </h3>
 
@@ -1718,13 +1675,13 @@ export default function RestaurantDetailPage() {
                               </span>
                             </div>
 
-                            <p className="mt-2 text-sm leading-relaxed text-[#414846]">
+                            <p className="mt-2 text-sm leading-relaxed text-[var(--text-secondary)]">
                               {item.description ||
                                 "A delicious dish prepared with fresh ingredients."}
                             </p>
 
                             {item.category && (
-                              <p className="mt-4 text-xs font-semibold uppercase tracking-wide text-[#717976]">
+                              <p className="mt-4 text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
                                 {item.category}
                               </p>
                             )}
@@ -1740,11 +1697,11 @@ export default function RestaurantDetailPage() {
             {/* REVIEWS */}
             <section>
               <div className="mb-6 flex items-center justify-between">
-                <h2 className="font-[var(--font-playfair)] text-3xl font-semibold text-[#01261f]">
+                <h2 className="font-[var(--font-playfair)] text-3xl font-semibold text-[var(--brand-primary)]">
                   Reviews
                 </h2>
 
-                <span className="text-sm text-[#414846]">
+                <span className="text-sm text-[var(--text-secondary)]">
                   {reviews.length} reviews
                 </span>
               </div>
@@ -1755,14 +1712,14 @@ export default function RestaurantDetailPage() {
                     (item) => (
                       <div
                         key={item}
-                        className="h-28 animate-pulse rounded-xl bg-[#ebe7e7]"
+                        className="h-28 animate-pulse rounded-xl bg-[var(--surface-subtle)]"
                       />
                     )
                   )}
                 </div>
               ) : reviews.length ===
                 0 ? (
-                <div className="rounded-xl border border-[#e5e2e1] bg-white p-8 text-center">
+                <div className="rounded-xl border border-[var(--border-subtle)] bg-white p-8 text-center">
                   No reviews yet.
                 </div>
               ) : (
@@ -1773,16 +1730,16 @@ export default function RestaurantDetailPage() {
                       (review) => (
                         <article
                           key={review.id}
-                          className="rounded-xl border border-[#e5e2e1] bg-white p-6"
+                          className="rounded-xl border border-[var(--border-subtle)] bg-white p-6"
                         >
                           <div className="flex justify-between">
                             <div>
-                              <p className="font-semibold text-[#01261f]">
+                              <p className="font-semibold text-[var(--brand-primary)]">
                                 {review.user?.name ||
                                   "Diner"}
                               </p>
 
-                              <div className="mt-1 text-[#cba72f]">
+                              <div className="mt-1 text-[var(--brand-accent)]">
                                 {"★".repeat(
                                   Math.max(
                                     0,
@@ -1798,7 +1755,7 @@ export default function RestaurantDetailPage() {
                             </div>
 
                             {review.created_at && (
-                              <span className="text-xs text-[#717976]">
+                              <span className="text-xs text-[var(--text-muted)]">
                                 {new Date(
                                   review.created_at
                                 ).toLocaleDateString()}
@@ -1807,7 +1764,7 @@ export default function RestaurantDetailPage() {
                           </div>
 
                           {review.comment && (
-                            <p className="mt-4 text-[#414846]">
+                            <p className="mt-4 text-[var(--text-secondary)]">
                               {review.comment}
                             </p>
                           )}
@@ -1820,24 +1777,24 @@ export default function RestaurantDetailPage() {
 
             {/* LOCATION */}
             <section>
-              <h2 className="mb-4 font-[var(--font-playfair)] text-3xl font-semibold text-[#01261f]">
+              <h2 className="mb-4 font-[var(--font-playfair)] text-3xl font-semibold text-[var(--brand-primary)]">
                 Location
               </h2>
 
-              <div className="relative h-[300px] overflow-hidden rounded-xl bg-[#e8e5df]">
+              <div className="relative h-[300px] overflow-hidden rounded-xl bg-[var(--surface-subtle)]">
                 <div className="absolute inset-0 flex items-center justify-center text-center">
                   <div>
                     <div className="mb-3 text-4xl">
                       📍
                     </div>
 
-                    <p className="font-semibold text-[#01261f]">
+                    <p className="font-semibold text-[var(--brand-primary)]">
                       {restaurant.address ||
                         restaurant.city ||
                         "Addis Ababa, Ethiopia"}
                     </p>
 
-                    <p className="mt-1 text-sm text-[#414846]">
+                    <p className="mt-1 text-sm text-[var(--text-secondary)]">
                       Restaurant location
                     </p>
                   </div>
@@ -1848,16 +1805,16 @@ export default function RestaurantDetailPage() {
 
           {/* DESKTOP RESERVATION */}
           <aside className="hidden lg:col-span-4 lg:block">
-            <div className="sticky top-[120px] rounded-2xl border border-[#e5e2e1] bg-white p-6 shadow-sm">
+            <div className="sticky top-[120px] rounded-2xl border border-[var(--border-subtle)] bg-white p-6 shadow-sm">
 
-              <h3 className="mb-6 text-center font-[var(--font-playfair)] text-2xl font-semibold text-[#01261f]">
+              <h3 className="mb-6 text-center font-[var(--font-playfair)] text-2xl font-semibold text-[var(--brand-primary)]">
                 Make a Reservation
               </h3>
 
               <div className="space-y-5">
 
                 <div>
-                  <label className="mb-2 block text-xs font-semibold uppercase tracking-wide text-[#414846]">
+                  <label className="mb-2 block text-xs font-semibold uppercase tracking-wide text-[var(--text-secondary)]">
                     Party Size
                   </label>
 
@@ -1870,7 +1827,7 @@ export default function RestaurantDetailPage() {
                         )
                       )
                     }
-                    className="w-full rounded-xl border border-[#c1c8c4] px-4 py-3"
+                    className="w-full rounded-xl border border-[var(--border)] px-4 py-3"
                   >
                     {Array.from(
                       { length: 8 },
@@ -1892,7 +1849,7 @@ export default function RestaurantDetailPage() {
                 </div>
 
                 <div>
-                  <label className="mb-2 block text-xs font-semibold uppercase tracking-wide text-[#414846]">
+                  <label className="mb-2 block text-xs font-semibold uppercase tracking-wide text-[var(--text-secondary)]">
                     Date
                   </label>
 
@@ -1907,12 +1864,12 @@ export default function RestaurantDetailPage() {
                         e.target.value
                       )
                     }
-                    className="w-full rounded-xl border border-[#c1c8c4] px-4 py-3"
+                    className="w-full rounded-xl border border-[var(--border)] px-4 py-3"
                   />
                 </div>
 
                 <div>
-                  <label className="mb-2 block text-xs font-semibold uppercase tracking-wide text-[#414846]">
+                  <label className="mb-2 block text-xs font-semibold uppercase tracking-wide text-[var(--text-secondary)]">
                     Time
                   </label>
 
@@ -1925,7 +1882,7 @@ export default function RestaurantDetailPage() {
                         e.target.value
                       )
                     }
-                    className="w-full rounded-xl border border-[#c1c8c4] px-4 py-3"
+                    className="w-full rounded-xl border border-[var(--border)] px-4 py-3"
                   >
                     {availableTimes.map(
                       (time) => (
@@ -1944,7 +1901,7 @@ export default function RestaurantDetailPage() {
               </div>
 
               {availabilityError && (
-                <div className="mt-4 rounded-xl bg-yellow-50 p-3 text-sm text-yellow-800">
+                <div className="mt-4 rounded-xl bg-warning-soft p-3 text-sm text-warning">
                   {availabilityError}
                 </div>
               )}
@@ -1954,107 +1911,29 @@ export default function RestaurantDetailPage() {
                 onClick={
                   openReservation
                 }
-                className="mt-6 w-full rounded-xl bg-[#01261f] py-4 text-lg font-semibold text-white transition hover:shadow-lg"
+                className="mt-6 w-full rounded-xl bg-[var(--brand-primary)] py-4 text-lg font-semibold text-white transition hover:shadow-lg"
               >
                 Book Table
               </button>
 
-              <p className="mt-3 text-center text-xs text-[#717976]">
+              <p className="mt-3 text-center text-xs text-[var(--text-muted)]">
                 🔒 Secure reservation
               </p>
             </div>
           </aside>
         </div>
-      </main>
+      </div>
 
       {/* MOBILE BOOK BUTTON */}
-      <div className="fixed bottom-[76px] left-0 z-40 w-full px-5 pb-2 lg:hidden">
+      <div className="fixed bottom-4 left-0 z-40 w-full px-5 lg:hidden">
         <button
           type="button"
           onClick={openReservation}
-          className="w-full rounded-xl bg-[#01261f] py-4 font-semibold text-white shadow-lg"
+          className="w-full rounded-xl bg-[var(--brand-primary)] py-4 font-semibold text-white shadow-lg"
         >
           📅 Book a Table
         </button>
       </div>
-
-      {/* MOBILE NAV */}
-      <nav className="fixed bottom-0 left-0 right-0 z-50 border-t border-[#e5e2e1] bg-white md:hidden">
-        <div className="flex h-16 items-center justify-around">
-          <Link
-            href="/"
-            className="text-center text-xs text-[#414846]"
-          >
-            <div className="text-lg">
-              ⌂
-            </div>
-            Home
-          </Link>
-
-          <Link
-            href="/restaurants"
-            className="text-center text-xs font-bold text-[#01261f]"
-          >
-            <div className="text-lg">
-              ⌕
-            </div>
-            Search
-          </Link>
-
-          <Link
-            href="/reservations"
-            className="text-center text-xs text-[#414846]"
-          >
-            <div className="text-lg">
-              ▣
-            </div>
-            Bookings
-          </Link>
-
-          <Link
-            href="/profile"
-            className="text-center text-xs text-[#414846]"
-          >
-            <div className="text-lg">
-              ♙
-            </div>
-            Profile
-          </Link>
-        </div>
-      </nav>
-
-      {/* FOOTER */}
-      <footer className="hidden flex-col items-center gap-8 bg-[#01261f] px-16 py-12 text-white md:flex">
-        <div className="font-[var(--font-playfair)] text-4xl font-bold">
-          DINEET
-        </div>
-
-        <div className="flex flex-wrap justify-center gap-6 text-sm">
-          <Link href="/privacy">
-            Privacy Policy
-          </Link>
-
-          <Link href="/terms">
-            Terms of Service
-          </Link>
-
-          <Link href="/partner">
-            Partner with Us
-          </Link>
-
-          <Link href="/careers">
-            Careers
-          </Link>
-
-          <Link href="/contact">
-            Contact
-          </Link>
-        </div>
-
-        <div className="text-sm text-white/60">
-          © 2026 DINEET. All rights reserved.
-        </div>
-      </footer>
 
       {/* ========================================================
           RESERVATION WIZARD
@@ -2401,10 +2280,10 @@ function ReservationWizard({
   return (
     <div className="fixed inset-0 z-[100] overflow-y-auto bg-black/60 p-3 backdrop-blur-sm sm:p-6">
 
-      <div className="mx-auto flex min-h-[calc(100vh-1.5rem)] max-w-6xl flex-col overflow-hidden rounded-3xl bg-[#fcf9f8] shadow-2xl sm:min-h-[calc(100vh-3rem)]">
+      <div className="mx-auto flex min-h-[calc(100vh-1.5rem)] max-w-6xl flex-col overflow-hidden rounded-3xl bg-[var(--page-background)] shadow-2xl sm:min-h-[calc(100vh-3rem)]">
 
         {/* HEADER */}
-        <div className="flex items-center justify-between border-b border-[#e5e2e1] bg-white px-5 py-4 sm:px-8">
+        <div className="flex items-center justify-between border-b border-[var(--border-subtle)] bg-white px-5 py-4 sm:px-8">
 
           <div className="flex items-center gap-3">
             {step > 1 &&
@@ -2414,18 +2293,18 @@ function ReservationWizard({
                   onClick={
                     previousStep
                   }
-                  className="rounded-full p-2 hover:bg-[#f1eeee]"
+                  className="rounded-full p-2 hover:bg-[var(--surface-subtle)]"
                 >
                   <FiChevronLeft />
                 </button>
               )}
 
             <div>
-              <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[#b7773c]">
-                DINEET
+              <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[var(--brand-secondary)]">
+                {siteConfig.name}
               </p>
 
-              <h2 className="font-[var(--font-playfair)] text-xl font-bold text-[#01261f]">
+              <h2 className="font-[var(--font-playfair)] text-xl font-bold text-[var(--brand-primary)]">
                 {restaurant.name}
               </h2>
             </div>
@@ -2438,7 +2317,7 @@ function ReservationWizard({
               disabled={
                 bookingLoading
               }
-              className="rounded-full p-2 hover:bg-[#f1eeee]"
+              className="rounded-full p-2 hover:bg-[var(--surface-subtle)]"
             >
               <FiX className="h-6 w-6" />
             </button>
@@ -2447,7 +2326,7 @@ function ReservationWizard({
 
         {/* PROGRESS */}
         {!completed && (
-          <div className="border-b border-[#e5e2e1] bg-white px-5 py-4 sm:px-8">
+          <div className="border-b border-[var(--border-subtle)] bg-white px-5 py-4 sm:px-8">
             <div className="flex items-center">
 
               {[
@@ -2470,8 +2349,8 @@ function ReservationWizard({
                         <div
                           className={`flex h-8 w-8 items-center justify-center rounded-full text-xs font-bold ${
                             step >= number
-                              ? "bg-[#01261f] text-white"
-                              : "bg-[#e8e5df] text-[#717976]"
+                              ? "bg-[var(--brand-primary)] text-white"
+                              : "bg-[var(--surface-subtle)] text-[var(--text-muted)]"
                           }`}
                         >
                           {step >
@@ -2486,8 +2365,8 @@ function ReservationWizard({
                           className={`mt-1 hidden text-[10px] font-semibold sm:block ${
                             step >=
                             number
-                              ? "text-[#01261f]"
-                              : "text-[#717976]"
+                              ? "text-[var(--brand-primary)]"
+                              : "text-[var(--text-muted)]"
                           }`}
                         >
                           {label}
@@ -2500,8 +2379,8 @@ function ReservationWizard({
                           className={`mx-2 h-px flex-1 ${
                             step >
                             number
-                              ? "bg-[#01261f]"
-                              : "bg-[#e5e2e1]"
+                              ? "bg-[var(--brand-primary)]"
+                              : "bg-[var(--border-subtle)]"
                           }`}
                         />
                       )}
@@ -2713,7 +2592,7 @@ function ReservationWizard({
                 step === 5 &&
                 !reservation
               ) && (
-                <div className="mt-6 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+                <div className="mt-6 rounded-xl border border-error bg-error-soft p-4 text-sm text-error">
                   {bookingError}
                 </div>
               )}
@@ -2722,7 +2601,7 @@ function ReservationWizard({
 
         {/* CONTROLS */}
         {!completed && (
-          <div className="border-t border-[#e5e2e1] bg-white px-5 py-4 sm:px-8">
+          <div className="border-t border-[var(--border-subtle)] bg-white px-5 py-4 sm:px-8">
             <div className="mx-auto flex max-w-5xl justify-between gap-4">
 
               <button
@@ -2732,7 +2611,7 @@ function ReservationWizard({
                     ? close
                     : previousStep
                 }
-                className="flex items-center gap-2 rounded-xl border border-[#c1c8c4] px-5 py-3 font-semibold text-[#414846]"
+                className="flex items-center gap-2 rounded-xl border border-[var(--border)] px-5 py-3 font-semibold text-[var(--text-secondary)]"
               >
                 <FiArrowLeft />
 
@@ -2747,7 +2626,7 @@ function ReservationWizard({
                   onClick={
                     nextStep
                   }
-                  className="flex items-center gap-2 rounded-xl bg-[#01261f] px-6 py-3 font-semibold text-white"
+                  className="flex items-center gap-2 rounded-xl bg-[var(--brand-primary)] px-6 py-3 font-semibold text-white"
                 >
                   Continue
                   <FiArrowRight />
@@ -2843,7 +2722,7 @@ function StepOne({
                 )
               )
             }
-            className="w-full rounded-xl border border-[#c1c8c4] px-4 py-3"
+            className="w-full rounded-xl border border-[var(--border)] px-4 py-3"
           >
             {Array.from(
               { length: 8 },
@@ -2879,7 +2758,7 @@ function StepOne({
                 e.target.value
               )
             }
-            className="w-full rounded-xl border border-[#c1c8c4] px-4 py-3"
+            className="w-full rounded-xl border border-[var(--border)] px-4 py-3"
           />
         </FieldCard>
 
@@ -2896,7 +2775,7 @@ function StepOne({
                 e.target.value
               )
             }
-            className="w-full rounded-xl border border-[#c1c8c4] px-4 py-3"
+            className="w-full rounded-xl border border-[var(--border)] px-4 py-3"
           >
             {availableTimes.map(
               (time) => (
@@ -2915,11 +2794,11 @@ function StepOne({
       </div>
 
       <section className="mt-8">
-        <h3 className="font-[var(--font-playfair)] text-2xl font-semibold text-[#01261f]">
+        <h3 className="font-[var(--font-playfair)] text-2xl font-semibold text-[var(--brand-primary)]">
           Dining Atmosphere
         </h3>
 
-        <p className="mt-1 text-sm text-[#717976]">
+        <p className="mt-1 text-sm text-[var(--text-muted)]">
           Choose the experience you prefer.
         </p>
 
@@ -2958,8 +2837,8 @@ function StepOne({
                 className={`rounded-2xl border p-5 text-left ${
                   seatingPreference ===
                   id
-                    ? "border-[#01261f] bg-[#01261f] text-white"
-                    : "border-[#e5e2e1] bg-white"
+                    ? "border-[var(--brand-primary)] bg-[var(--brand-primary)] text-white"
+                    : "border-[var(--border-subtle)] bg-white"
                 }`}
               >
                 <div className="text-3xl">
@@ -2978,11 +2857,11 @@ function StepOne({
       <section className="mt-8">
         <div className="flex items-center justify-between">
           <div>
-            <h3 className="font-[var(--font-playfair)] text-2xl font-semibold text-[#01261f]">
+            <h3 className="font-[var(--font-playfair)] text-2xl font-semibold text-[var(--brand-primary)]">
               Available Tables
             </h3>
 
-            <p className="mt-1 text-sm text-[#717976]">
+            <p className="mt-1 text-sm text-[var(--text-muted)]">
               {formatDate(
                 reservationDate
               )}{" "}
@@ -2994,28 +2873,28 @@ function StepOne({
           </div>
 
           {availabilityLoading && (
-            <div className="h-6 w-6 animate-spin rounded-full border-2 border-[#01261f] border-t-transparent" />
+            <div className="h-6 w-6 animate-spin rounded-full border-2 border-[var(--brand-primary)] border-t-transparent" />
           )}
         </div>
 
         {availabilityError && (
-          <div className="mt-4 rounded-xl bg-yellow-50 p-4 text-sm text-yellow-800">
+          <div className="mt-4 rounded-xl bg-warning-soft p-4 text-sm text-warning">
             {availabilityError}
           </div>
         )}
 
         {availableTables.length ===
         0 ? (
-          <div className="mt-4 rounded-2xl border border-dashed border-[#c1c8c4] bg-white p-8 text-center">
+          <div className="mt-4 rounded-2xl border border-dashed border-[var(--border)] bg-white p-8 text-center">
             <div className="text-4xl">
               🪑
             </div>
 
-            <p className="mt-3 font-semibold text-[#01261f]">
+            <p className="mt-3 font-semibold text-[var(--brand-primary)]">
               No individual table data available
             </p>
 
-            <p className="mt-2 text-sm text-[#717976]">
+            <p className="mt-2 text-sm text-[var(--text-muted)]">
               Your selected table will still be
               validated by the backend when you
               confirm the reservation.
@@ -3040,8 +2919,8 @@ function StepOne({
                     }
                     className={`rounded-2xl border p-5 text-left ${
                       selected
-                        ? "border-[#01261f] bg-[#01261f] text-white"
-                        : "border-[#e5e2e1] bg-white"
+                        ? "border-[var(--brand-primary)] bg-[var(--brand-primary)] text-white"
+                        : "border-[var(--border-subtle)] bg-white"
                     }`}
                   >
                     <div className="flex justify-between">
@@ -3050,7 +2929,7 @@ function StepOne({
                       </span>
 
                       {selected && (
-                        <span className="flex h-7 w-7 items-center justify-center rounded-full bg-white text-[#01261f]">
+                        <span className="flex h-7 w-7 items-center justify-center rounded-full bg-white text-[var(--brand-primary)]">
                           <FiCheck />
                         </span>
                       )}
@@ -3066,7 +2945,7 @@ function StepOne({
                       className={`mt-2 text-sm ${
                         selected
                           ? "text-white/70"
-                          : "text-[#717976]"
+                          : "text-[var(--text-muted)]"
                       }`}
                     >
                       Up to{" "}
@@ -3088,18 +2967,18 @@ function StepOne({
         )}
 
         {selectedTable && (
-          <div className="mt-5 rounded-2xl bg-[#f7efe4] p-5">
-            <p className="text-xs font-semibold uppercase tracking-wide text-[#b7773c]">
+          <div className="mt-5 rounded-2xl bg-[var(--surface-muted)] p-5">
+            <p className="text-xs font-semibold uppercase tracking-wide text-[var(--brand-secondary)]">
               Selected table
             </p>
 
-            <h4 className="mt-1 font-[var(--font-playfair)] text-xl font-bold text-[#01261f]">
+            <h4 className="mt-1 font-[var(--font-playfair)] text-xl font-bold text-[var(--brand-primary)]">
               Table{" "}
               {selectedTable.table_number ||
                 selectedTable.id}
             </h4>
 
-            <p className="mt-1 text-sm text-[#414846]">
+            <p className="mt-1 text-sm text-[var(--text-secondary)]">
               Capacity:{" "}
               {selectedTable.capacity ||
                 partySize}{" "}
@@ -3170,7 +3049,7 @@ function StepTwo({
         description="Tell us what you're celebrating so our team can make your visit special."
       />
 
-      <h3 className="mb-4 font-[var(--font-playfair)] text-2xl font-semibold text-[#01261f]">
+      <h3 className="mb-4 font-[var(--font-playfair)] text-2xl font-semibold text-[var(--brand-primary)]">
         What's the occasion?
       </h3>
 
@@ -3192,8 +3071,8 @@ function StepTwo({
                 }
                 className={`rounded-2xl border p-4 text-left ${
                   selected
-                    ? "border-[#01261f] bg-[#01261f] text-white"
-                    : "border-[#e5e2e1] bg-white"
+                    ? "border-[var(--brand-primary)] bg-[var(--brand-primary)] text-white"
+                    : "border-[var(--border-subtle)] bg-white"
                 }`}
               >
                 <div className="text-3xl">
@@ -3215,8 +3094,8 @@ function StepTwo({
 
       {occasion ===
         "birthday" && (
-        <div className="mt-6 rounded-2xl bg-[#f7efe4] p-5">
-          <h4 className="font-semibold text-[#01261f]">
+        <div className="mt-6 rounded-2xl bg-[var(--surface-muted)] p-5">
+          <h4 className="font-semibold text-[var(--brand-primary)]">
             Birthday details
           </h4>
 
@@ -3230,10 +3109,10 @@ function StepTwo({
               )
             }
             placeholder="Celebrant's name"
-            className="mt-4 w-full rounded-xl border border-[#c1c8c4] px-4 py-3"
+            className="mt-4 w-full rounded-xl border border-[var(--border)] px-4 py-3"
           />
 
-          <label className="mt-4 flex gap-3 text-sm text-[#414846]">
+          <label className="mt-4 flex gap-3 text-sm text-[var(--text-secondary)]">
             <input
               type="checkbox"
               checked={
@@ -3251,8 +3130,8 @@ function StepTwo({
         </div>
       )}
 
-      <div className="mt-8 rounded-2xl border border-[#e5e2e1] bg-white p-5">
-        <h3 className="font-[var(--font-playfair)] text-2xl font-semibold text-[#01261f]">
+      <div className="mt-8 rounded-2xl border border-[var(--border-subtle)] bg-white p-5">
+        <h3 className="font-[var(--font-playfair)] text-2xl font-semibold text-[var(--brand-primary)]">
           Guest contact
         </h3>
 
@@ -3261,7 +3140,7 @@ function StepTwo({
         </label>
 
         <div className="mt-2 flex">
-          <span className="rounded-l-xl border border-r-0 border-[#c1c8c4] bg-[#f5f2f0] px-4 py-3 font-semibold">
+          <span className="rounded-l-xl border border-r-0 border-[var(--border)] bg-[var(--surface-muted)] px-4 py-3 font-semibold">
             +251
           </span>
 
@@ -3274,7 +3153,7 @@ function StepTwo({
               )
             }
             placeholder="9XX XXX XXX"
-            className="w-full rounded-r-xl border border-[#c1c8c4] px-4 py-3"
+            className="w-full rounded-r-xl border border-[var(--border)] px-4 py-3"
           />
         </div>
 
@@ -3361,7 +3240,7 @@ function StepThree({
         description="Share dietary preferences and add thoughtful touches to your dining experience."
       />
 
-      <h3 className="mb-4 font-[var(--font-playfair)] text-2xl font-semibold text-[#01261f]">
+      <h3 className="mb-4 font-[var(--font-playfair)] text-2xl font-semibold text-[var(--brand-primary)]">
         Dietary preferences
       </h3>
 
@@ -3385,8 +3264,8 @@ function StepThree({
                 }
                 className={`rounded-2xl border p-4 text-left ${
                   selected
-                    ? "border-[#01261f] bg-[#01261f] text-white"
-                    : "border-[#e5e2e1] bg-white"
+                    ? "border-[var(--brand-primary)] bg-[var(--brand-primary)] text-white"
+                    : "border-[var(--border-subtle)] bg-white"
                 }`}
               >
                 <p className="font-semibold">
@@ -3402,7 +3281,7 @@ function StepThree({
         )}
       </div>
 
-      <h3 className="mt-8 mb-4 font-[var(--font-playfair)] text-2xl font-semibold text-[#01261f]">
+      <h3 className="mt-8 mb-4 font-[var(--font-playfair)] text-2xl font-semibold text-[var(--brand-primary)]">
         Experience upgrades
       </h3>
 
@@ -3450,7 +3329,7 @@ function StepThree({
           }
           rows={5}
           placeholder="Special requests..."
-          className="w-full resize-none rounded-2xl border border-[#c1c8c4] bg-white px-4 py-3"
+          className="w-full resize-none rounded-2xl border border-[var(--border)] bg-white px-4 py-3"
         />
 
         <textarea
@@ -3462,7 +3341,7 @@ function StepThree({
           }
           rows={5}
           placeholder="Kitchen / accessibility guidance..."
-          className="w-full resize-none rounded-2xl border border-[#c1c8c4] bg-white px-4 py-3"
+          className="w-full resize-none rounded-2xl border border-[var(--border)] bg-white px-4 py-3"
         />
       </div>
     </div>
@@ -3539,7 +3418,7 @@ function StepFour({
         description="Choose how you intend to secure your reservation."
       />
 
-      <div className="mb-5 rounded-2xl border border-yellow-200 bg-yellow-50 p-4 text-sm text-yellow-900">
+      <div className="mb-5 rounded-2xl border border-warning bg-warning-soft p-4 text-sm text-warning">
         <strong>Payment integration notice:</strong>{" "}
         Your current backend does not yet process payment
         transactions. This selection will be saved with the
@@ -3548,7 +3427,7 @@ function StepFour({
 
       <div className="grid gap-6 lg:grid-cols-5">
         <div className="lg:col-span-3">
-          <h3 className="mb-4 font-[var(--font-playfair)] text-2xl font-semibold text-[#01261f]">
+          <h3 className="mb-4 font-[var(--font-playfair)] text-2xl font-semibold text-[var(--brand-primary)]">
             Choose payment method
           </h3>
 
@@ -3576,8 +3455,8 @@ function StepFour({
                       )}
                     className={`flex w-full items-center gap-4 rounded-2xl border p-5 text-left ${
                       selected
-                        ? "border-[#01261f] bg-[#f2f7f5]"
-                        : "border-[#e5e2e1] bg-white"
+                        ? "border-[var(--brand-primary)] bg-[var(--success-soft)]"
+                        : "border-[var(--border-subtle)] bg-white"
                     }`}
                   >
                     <span className="text-2xl">
@@ -3585,11 +3464,11 @@ function StepFour({
                     </span>
 
                     <div className="flex-1">
-                      <p className="font-semibold text-[#01261f]">
+                      <p className="font-semibold text-[var(--brand-primary)]">
                         {title}
                       </p>
 
-                      <p className="text-sm text-[#717976]">
+                      <p className="text-sm text-[var(--text-muted)]">
                         {description}
                       </p>
                     </div>
@@ -3597,8 +3476,8 @@ function StepFour({
                     <span
                       className={`h-5 w-5 rounded-full border-2 ${
                         selected
-                          ? "border-[#01261f] bg-[#01261f]"
-                          : "border-[#c1c8c4]"
+                          ? "border-[var(--brand-primary)] bg-[var(--brand-primary)]"
+                          : "border-[var(--border)]"
                       }`}
                     />
                   </button>
@@ -3609,12 +3488,12 @@ function StepFour({
         </div>
 
         <div className="lg:col-span-2">
-          <div className="rounded-2xl border border-[#e5e2e1] bg-white p-6">
-            <p className="text-xs font-semibold uppercase tracking-wide text-[#b7773c]">
+          <div className="rounded-2xl border border-[var(--border-subtle)] bg-white p-6">
+            <p className="text-xs font-semibold uppercase tracking-wide text-[var(--brand-secondary)]">
               Reservation summary
             </p>
 
-            <h3 className="mt-2 font-[var(--font-playfair)] text-2xl font-bold text-[#01261f]">
+            <h3 className="mt-2 font-[var(--font-playfair)] text-2xl font-bold text-[var(--brand-primary)]">
               {restaurant.name}
             </h3>
 
@@ -3651,7 +3530,7 @@ function StepFour({
               )}
             </div>
 
-            <div className="my-5 border-t border-[#e5e2e1]" />
+            <div className="my-5 border-t border-[var(--border-subtle)]" />
 
             <SummaryLine
               label="Reservation deposit"
@@ -3665,12 +3544,12 @@ function StepFour({
               />
             )}
 
-            <div className="mt-4 flex justify-between border-t border-[#e5e2e1] pt-4">
+            <div className="mt-4 flex justify-between border-t border-[var(--border-subtle)] pt-4">
               <span className="font-semibold">
                 Total deposit
               </span>
 
-              <span className="font-bold text-[#b7773c]">
+              <span className="font-bold text-[var(--brand-secondary)]">
                 {totalDeposit} ETB
               </span>
             </div>
@@ -3728,8 +3607,8 @@ function StepFive({
           description="Review your reservation and confirm to create it."
         />
 
-        <div className="overflow-hidden rounded-3xl border border-[#d7c3a7] bg-white">
-          <div className="bg-[#01261f] px-6 py-8 text-center text-white">
+        <div className="overflow-hidden rounded-3xl border border-[var(--border)] bg-white">
+          <div className="bg-[var(--brand-primary)] px-6 py-8 text-center text-white">
             <div className="text-4xl">
               🍽️
             </div>
@@ -3779,19 +3658,19 @@ function StepFive({
             />
           </div>
 
-          <div className="border-t border-[#e5e2e1] p-6">
+          <div className="border-t border-[var(--border-subtle)] p-6">
             <div className="flex justify-between">
               <span>
                 Deposit
               </span>
 
-              <strong className="text-[#b7773c]">
+              <strong className="text-[var(--brand-secondary)]">
                 {totalDeposit} ETB
               </strong>
             </div>
           </div>
 
-          <div className="border-t border-[#e5e2e1] bg-[#f8f6f3] p-6">
+          <div className="border-t border-[var(--border-subtle)] bg-[var(--surface-muted)] p-6">
             <button
               type="button"
               onClick={
@@ -3800,7 +3679,7 @@ function StepFive({
               disabled={
                 bookingLoading
               }
-              className="w-full rounded-2xl bg-[#01261f] py-4 text-lg font-bold text-white disabled:opacity-60"
+              className="w-full rounded-2xl bg-[var(--brand-primary)] py-4 text-lg font-bold text-white disabled:opacity-60"
             >
               {bookingLoading
                 ? "Confirming Reservation..."
@@ -3808,7 +3687,7 @@ function StepFive({
             </button>
 
             {bookingError && (
-              <div className="mt-4 rounded-xl bg-red-50 p-4 text-sm text-red-700">
+              <div className="mt-4 rounded-xl bg-error-soft p-4 text-sm text-error">
                 {bookingError}
               </div>
             )}
@@ -3833,28 +3712,28 @@ function StepFive({
   return (
     <div className="mx-auto max-w-3xl">
       <div className="text-center">
-        <div className="mx-auto flex h-20 w-20 items-center justify-center rounded-full bg-[#01261f] text-3xl text-white">
+        <div className="mx-auto flex h-20 w-20 items-center justify-center rounded-full bg-[var(--brand-primary)] text-3xl text-white">
           <FiCheck />
         </div>
 
-        <p className="mt-5 text-xs font-semibold uppercase tracking-[0.2em] text-[#b7773c]">
+        <p className="mt-5 text-xs font-semibold uppercase tracking-[0.2em] text-[var(--brand-secondary)]">
           Reservation confirmed
         </p>
 
-        <h2 className="mt-2 font-[var(--font-playfair)] text-4xl font-bold text-[#01261f]">
+        <h2 className="mt-2 font-[var(--font-playfair)] text-4xl font-bold text-[var(--brand-primary)]">
           You're all set!
         </h2>
 
-        <p className="mt-3 text-[#414846]">
+        <p className="mt-3 text-[var(--text-secondary)]">
           Your table at{" "}
           {restaurant.name} has been reserved successfully.
         </p>
       </div>
 
-      <div className="mt-8 overflow-hidden rounded-3xl border border-[#d7c3a7] bg-white shadow-xl">
+      <div className="mt-8 overflow-hidden rounded-3xl border border-[var(--border)] bg-white shadow-xl">
 
-        <div className="bg-[#01261f] px-6 py-8 text-white sm:px-10">
-          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[#d7c3a7]">
+        <div className="bg-[var(--brand-primary)] px-6 py-8 text-white sm:px-10">
+          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[var(--border)]">
             DINEET
           </p>
 
@@ -3868,11 +3747,11 @@ function StepFive({
         </div>
 
         <div className="p-6 sm:p-10">
-          <h4 className="font-[var(--font-playfair)] text-3xl font-bold text-[#01261f]">
+          <h4 className="font-[var(--font-playfair)] text-3xl font-bold text-[var(--brand-primary)]">
             {restaurant.name}
           </h4>
 
-          <p className="mt-2 flex items-center gap-2 text-sm text-[#717976]">
+          <p className="mt-2 flex items-center gap-2 text-sm text-[var(--text-muted)]">
             <FiMapPin />
 
             {restaurant.address ||
@@ -3919,10 +3798,10 @@ function StepFive({
             />
           </div>
 
-          <div className="my-8 border-t border-dashed border-[#c1c8c4]" />
+          <div className="my-8 border-t border-dashed border-[var(--border)]" />
 
-          <div className="flex flex-col items-center rounded-2xl bg-[#f7efe4] p-6">
-            <div className="grid h-36 w-36 grid-cols-7 gap-1 rounded-xl border-4 border-[#01261f] bg-white p-2">
+          <div className="flex flex-col items-center rounded-2xl bg-[var(--surface-muted)] p-6">
+            <div className="grid h-36 w-36 grid-cols-7 gap-1 rounded-xl border-4 border-[var(--brand-primary)] bg-white p-2">
               {Array.from({
                 length: 49,
               }).map(
@@ -3938,7 +3817,7 @@ function StepFive({
                       className={
                         value % 2 ===
                         0
-                          ? "bg-[#01261f]"
+                          ? "bg-[var(--brand-primary)]"
                           : ""
                       }
                     />
@@ -3947,21 +3826,21 @@ function StepFive({
               )}
             </div>
 
-            <p className="mt-4 text-xs font-semibold uppercase tracking-wide text-[#717976]">
+            <p className="mt-4 text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
               Host check-in PIN
             </p>
 
-            <p className="mt-1 font-mono text-xl font-bold tracking-widest text-[#01261f]">
+            <p className="mt-1 font-mono text-xl font-bold tracking-widest text-[var(--brand-primary)]">
               {pin}
             </p>
           </div>
 
-          <div className="mt-6 rounded-2xl bg-[#f2f7f5] p-5">
-            <p className="font-semibold text-[#01261f]">
+          <div className="mt-6 rounded-2xl bg-[var(--success-soft)] p-5">
+            <p className="font-semibold text-[var(--brand-primary)]">
               ⭐ +100 DINEET Points
             </p>
 
-            <p className="mt-1 text-sm text-[#717976]">
+            <p className="mt-1 text-sm text-[var(--text-muted)]">
               Loyalty points will be credited to your diner passport.
             </p>
           </div>
@@ -3974,7 +3853,7 @@ function StepFive({
                   "Wallet integration will be connected here."
                 )
               }
-              className="rounded-xl border border-[#c1c8c4] px-4 py-3 font-semibold"
+              className="rounded-xl border border-[var(--border)] px-4 py-3 font-semibold"
             >
               📱 Add to Wallet
             </button>
@@ -3986,7 +3865,7 @@ function StepFive({
                   "Calendar integration will be connected here."
                 )
               }
-              className="rounded-xl border border-[#c1c8c4] px-4 py-3 font-semibold"
+              className="rounded-xl border border-[var(--border)] px-4 py-3 font-semibold"
             >
               📅 Add to Calendar
             </button>
@@ -3998,7 +3877,7 @@ function StepFive({
                   "Directions integration will be connected here."
                 )
               }
-              className="rounded-xl border border-[#c1c8c4] px-4 py-3 font-semibold"
+              className="rounded-xl border border-[var(--border)] px-4 py-3 font-semibold"
             >
               📍 Get Directions
             </button>
@@ -4006,7 +3885,7 @@ function StepFive({
             {restaurant.phone ? (
               <a
                 href={`tel:${restaurant.phone}`}
-                className="rounded-xl border border-[#c1c8c4] px-4 py-3 text-center font-semibold"
+                className="rounded-xl border border-[var(--border)] px-4 py-3 text-center font-semibold"
               >
                 📞 Call Host
               </a>
@@ -4018,7 +3897,7 @@ function StepFive({
                     "Restaurant phone number is not available."
                   )
                 }
-                className="rounded-xl border border-[#c1c8c4] px-4 py-3 font-semibold"
+                className="rounded-xl border border-[var(--border)] px-4 py-3 font-semibold"
               >
                 📞 Call Host
               </button>
@@ -4031,7 +3910,7 @@ function StepFive({
               onClick={
                 onGoToReservations
               }
-              className="rounded-xl bg-[#01261f] px-4 py-3 font-semibold text-white"
+              className="rounded-xl bg-[var(--brand-primary)] px-4 py-3 font-semibold text-white"
             >
               View My Reservations
             </button>
@@ -4039,7 +3918,7 @@ function StepFive({
             <button
               type="button"
               onClick={onClose}
-              className="rounded-xl border border-[#c1c8c4] px-4 py-3 font-semibold"
+              className="rounded-xl border border-[var(--border)] px-4 py-3 font-semibold"
             >
               Back to Restaurant
             </button>
@@ -4067,15 +3946,15 @@ function WizardTitle({
 }) {
   return (
     <div className="mb-8 text-center">
-      <p className="mb-2 text-xs font-semibold uppercase tracking-[0.2em] text-[#b7773c]">
+      <p className="mb-2 text-xs font-semibold uppercase tracking-[0.2em] text-[var(--brand-secondary)]">
         Step {step}
       </p>
 
-      <h2 className="font-[var(--font-playfair)] text-3xl font-bold text-[#01261f] sm:text-4xl">
+      <h2 className="font-[var(--font-playfair)] text-3xl font-bold text-[var(--brand-primary)] sm:text-4xl">
         {title}
       </h2>
 
-      <p className="mx-auto mt-3 max-w-2xl text-[#414846]">
+      <p className="mx-auto mt-3 max-w-2xl text-[var(--text-secondary)]">
         {description}
       </p>
     </div>
@@ -4092,8 +3971,8 @@ function FieldCard({
   children: React.ReactNode;
 }) {
   return (
-    <div className="rounded-2xl border border-[#e5e2e1] bg-white p-5">
-      <div className="mb-3 flex items-center gap-2 font-semibold text-[#01261f]">
+    <div className="rounded-2xl border border-[var(--border-subtle)] bg-white p-5">
+      <div className="mb-3 flex items-center gap-2 font-semibold text-[var(--brand-primary)]">
         {icon}
         {title}
       </div>
@@ -4120,8 +3999,8 @@ function Toggle({
       onClick={onClick}
       className={`flex items-center justify-between rounded-xl border p-4 text-left ${
         active
-          ? "border-[#01261f] bg-[#f2f7f5]"
-          : "border-[#e5e2e1]"
+          ? "border-[var(--brand-primary)] bg-[var(--success-soft)]"
+          : "border-[var(--border-subtle)]"
       }`}
     >
       <div className="flex items-center gap-3">
@@ -4129,7 +4008,7 @@ function Toggle({
           {icon}
         </span>
 
-        <span className="font-semibold text-[#01261f]">
+        <span className="font-semibold text-[var(--brand-primary)]">
           {title}
         </span>
       </div>
@@ -4137,8 +4016,8 @@ function Toggle({
       <span
         className={`h-5 w-9 rounded-full p-0.5 ${
           active
-            ? "bg-[#01261f]"
-            : "bg-[#c1c8c4]"
+            ? "bg-[var(--brand-primary)]"
+            : "bg-[var(--border)]"
         }`}
       >
         <span
@@ -4174,8 +4053,8 @@ function Upgrade({
       onClick={onClick}
       className={`flex w-full items-center justify-between rounded-2xl border p-5 text-left ${
         active
-          ? "border-[#01261f] bg-[#f2f7f5]"
-          : "border-[#e5e2e1] bg-white"
+          ? "border-[var(--brand-primary)] bg-[var(--success-soft)]"
+          : "border-[var(--border-subtle)] bg-white"
       }`}
     >
       <div className="flex items-center gap-4">
@@ -4184,17 +4063,17 @@ function Upgrade({
         </span>
 
         <div>
-          <p className="font-semibold text-[#01261f]">
+          <p className="font-semibold text-[var(--brand-primary)]">
             {title}
           </p>
 
-          <p className="mt-1 text-sm text-[#717976]">
+          <p className="mt-1 text-sm text-[var(--text-muted)]">
             {description}
           </p>
         </div>
       </div>
 
-      <span className="font-semibold text-[#b7773c]">
+      <span className="font-semibold text-[var(--brand-secondary)]">
         {price}
       </span>
     </button>
@@ -4210,11 +4089,11 @@ function SummaryLine({
 }) {
   return (
     <div className="flex justify-between gap-4">
-      <span className="text-[#717976]">
+      <span className="text-[var(--text-muted)]">
         {label}
       </span>
 
-      <span className="text-right font-semibold text-[#01261f]">
+      <span className="text-right font-semibold text-[var(--brand-primary)]">
         {value}
       </span>
     </div>
@@ -4231,16 +4110,16 @@ function SummaryItem({
   value: string;
 }) {
   return (
-    <div className="rounded-xl bg-[#f8f6f3] p-4">
-      <div className="flex items-center gap-2 text-[#b7773c]">
+    <div className="rounded-xl bg-[var(--surface-muted)] p-4">
+      <div className="flex items-center gap-2 text-[var(--brand-secondary)]">
         {icon}
 
-        <span className="text-xs font-semibold uppercase tracking-wide text-[#717976]">
+        <span className="text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
           {label}
         </span>
       </div>
 
-      <p className="mt-2 font-semibold text-[#01261f]">
+      <p className="mt-2 font-semibold text-[var(--brand-primary)]">
         {value}
       </p>
     </div>

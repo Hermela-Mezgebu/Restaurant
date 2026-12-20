@@ -1,9 +1,15 @@
 "use client";
 
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { apiFetch } from "@/lib/api";
+import DemoModeBanner from "@/components/common/DemoModeBanner";
+import { siteConfig } from "@/config/site";
+import {
+  fetchRestaurantAvailability,
+  fetchRestaurants,
+  type RestaurantRecord,
+} from "@/lib/restaurantService";
 import {
   ArrowRight, Award, Badge, BadgeCheck, Bell, Bot, Box, Building2,
   CalendarDays, CheckCircle2, Clock3, Coffee, Compass, Flame,
@@ -41,40 +47,7 @@ function Icon({ name, className = "h-5 w-5" }: { name: IconName; className?: str
   return <Component aria-hidden="true" className={className} strokeWidth={1.9} />;
 }
 
-type Restaurant = {
-  id: number;
-  name: string;
-  description?: string | null;
-  address?: string | null;
-  city?: string | null;
-  cuisine_type?: string | null;
-  price_range?: string | null;
-  phone?: string | null;
-  website?: string | null;
-  photos?: string[] | string | null;
-  image?: string | null;
-  rating?: number | string | null;
-  reviews_count?: number | null;
-  is_active?: boolean;
-  approved?: boolean;
-  opening_time?: string | null;
-  closing_time?: string | null;
-};
-
-type ApiResponse<T> = {
-  success?: boolean;
-  message?: string;
-  data?: T;
-};
-
-type RestaurantListResponse =
-  | Restaurant[]
-  | {
-      data?: Restaurant[];
-      current_page?: number;
-      last_page?: number;
-      total?: number;
-    };
+type Restaurant = RestaurantRecord;
 
 type Table = {
   id: number;
@@ -346,28 +319,15 @@ function matchesFilter(restaurant: Restaurant, filter: string) {
   }
 }
 
-function normalizeRestaurantResponse(
-  response: ApiResponse<RestaurantListResponse>
-): Restaurant[] {
-  if (!response?.data) return [];
-
-  if (Array.isArray(response.data)) {
-    return response.data;
-  }
-
-  if (Array.isArray(response.data.data)) {
-    return response.data.data;
-  }
-
-  return [];
-}
-
 export default function HomePage() {
   const router = useRouter();
 
   const [restaurants, setRestaurants] = useState<Restaurant[]>([]);
   const [loadingRestaurants, setLoadingRestaurants] = useState(true);
   const [restaurantError, setRestaurantError] = useState("");
+  const [isDemoMode, setIsDemoMode] = useState(false);
+  const [demoReason, setDemoReason] = useState<"offline" | "empty" | "server-error">("offline");
+  const [serverErrorMessage, setServerErrorMessage] = useState("");
 
   const [neighborhood, setNeighborhood] = useState("Bole");
   const [reservationDate, setReservationDate] = useState(getToday());
@@ -385,53 +345,36 @@ export default function HomePage() {
   const [availabilityLoading, setAvailabilityLoading] = useState(false);
   const [availabilityMessage, setAvailabilityMessage] = useState("");
 
-  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
-
   const [favorites, setFavorites] = useState<number[]>([]);
 
-  useEffect(() => {
-    let cancelled = false;
+  const loadRestaurants = useCallback(async () => {
+    try {
+      setLoadingRestaurants(true);
+      setRestaurantError("");
 
-    async function loadRestaurants() {
-      try {
-        setLoadingRestaurants(true);
-        setRestaurantError("");
-
-        const response = await apiFetch<ApiResponse<RestaurantListResponse>>(
-          "/restaurants?per_page=100&page=1"
-        );
-
-        if (cancelled) return;
-
-        const data = normalizeRestaurantResponse(response);
-
-        setRestaurants(
-          data.filter(
-            (restaurant) =>
-              restaurant.is_active !== false && restaurant.approved !== false
-          )
-        );
-      } catch (error) {
-        if (cancelled) return;
-
-        console.error("Failed to load restaurants:", error);
-
-        setRestaurantError(
-          "We could not load the restaurants right now. Please try again."
-        );
-      } finally {
-        if (!cancelled) {
-          setLoadingRestaurants(false);
-        }
+      const result = await fetchRestaurants({ per_page: 100, page: 1 });
+      setRestaurants(result.restaurants);
+      setIsDemoMode(result.isDemo);
+      if (result.demoReason) {
+        setDemoReason(result.demoReason);
       }
+      setServerErrorMessage(result.serverErrorMessage || "");
+    } catch (error) {
+      console.warn("Failed to load restaurants:", error);
+
+      setRestaurantError(
+        error instanceof Error
+          ? error.message
+          : "We could not load the restaurants right now. Please try again."
+      );
+    } finally {
+      setLoadingRestaurants(false);
     }
-
-    loadRestaurants();
-
-    return () => {
-      cancelled = true;
-    };
   }, []);
+
+  useEffect(() => {
+    void loadRestaurants();
+  }, [loadRestaurants]);
 
   const filteredRestaurants = useMemo(() => {
     return restaurants
@@ -518,27 +461,31 @@ export default function HomePage() {
         return;
       }
 
-      const response = await apiFetch<
-        ApiResponse<{ slots?: AvailabilitySlot[] }>
-      >(
-        `/restaurants/${targetRestaurant.id}/availability?date=${encodeURIComponent(
-          reservationDate
-        )}&time=${encodeURIComponent(
-          reservationTime
-        )}&party_size=${partySize}`
+      const availabilityResult = await fetchRestaurantAvailability(
+        targetRestaurant.id,
+        {
+          date: reservationDate,
+          time: reservationTime,
+          party_size: partySize,
+          forceDemo: isDemoMode,
+        }
       );
 
-      const slots = response?.data?.slots ?? [];
+      const slots = availabilityResult.slots;
 
-      const matchingSlot = slots.find((slot) => {
-        const slotTime = slot.time ?? slot.reservation_time ?? "";
+      const matchingSlot =
+        slots.find((slot) => {
+          const slotTime = slot.time ?? slot.reservation_time ?? "";
 
-        return (
-          slotTime === reservationTime &&
-          slot.available !== false &&
-          (slot.table_id || slot.id)
-        );
-      });
+          return (
+            slotTime === reservationTime &&
+            slot.available !== false &&
+            (slot.table_id || slot.id)
+          );
+        }) ??
+        (availabilityResult.isDemo
+          ? slots.find((slot) => slot.available !== false && (slot.table_id || slot.id))
+          : undefined);
 
       if (!matchingSlot) {
         setAvailabilityMessage(
@@ -607,147 +554,8 @@ export default function HomePage() {
   };
 
   return (
-    <div className="min-h-screen bg-[#fcf9f8] text-[#1c1b1b]">
-      {/* =========================================================
-          HEADER
-      ========================================================== */}
-      <header className="fixed inset-x-0 top-0 z-50 border-b border-[#c1c8c4]/30 bg-[#fcf9f8]/90 backdrop-blur-xl">
-        <div className="mx-auto flex h-20 max-w-[1440px] items-center justify-between gap-6 px-5 lg:px-16">
-          <div className="flex items-center gap-8">
-            <Link
-              href="/"
-              className="flex shrink-0 items-center gap-2"
-              aria-label="DINEET home"
-            >
-              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#01261f] text-[#ffe088] shadow-sm">
-                <Icon name="table_restaurant" className="h-[21px] w-[21px]" />
-              </div>
-
-              <span className="font-serif text-[23px] font-bold tracking-tight text-[#01261f]">
-                DINEET
-              </span>
-            </Link>
-
-            <nav className="hidden xl:flex items-center gap-1">
-              <button
-                onClick={scrollToRestaurants}
-                className="rounded-lg px-3 py-2 text-sm font-semibold text-[#414846] transition hover:bg-[#f0edec] hover:text-[#01261f]"
-              >
-                Explore Venues
-              </button>
-
-              <button
-                onClick={() =>
-                  document
-                    .getElementById("technology")
-                    ?.scrollIntoView({ behavior: "smooth" })
-                }
-                className="rounded-lg px-3 py-2 text-sm font-semibold text-[#414846] transition hover:bg-[#f0edec] hover:text-[#01261f]"
-              >
-                Dining Experiences
-              </button>
-
-              <button
-                onClick={() =>
-                  document
-                    .getElementById("concierge")
-                    ?.scrollIntoView({ behavior: "smooth" })
-                }
-                className="rounded-lg px-3 py-2 text-sm font-semibold text-[#414846] transition hover:bg-[#f0edec] hover:text-[#01261f]"
-              >
-                Ask DINEET
-              </button>
-
-              <button
-                onClick={() =>
-                  document
-                    .getElementById("passport")
-                    ?.scrollIntoView({ behavior: "smooth" })
-                }
-                className="rounded-lg px-3 py-2 text-sm font-semibold text-[#414846] transition hover:bg-[#f0edec] hover:text-[#01261f]"
-              >
-                Dining Passport
-              </button>
-
-              <button
-                onClick={() =>
-                  document
-                    .getElementById("operators")
-                    ?.scrollIntoView({ behavior: "smooth" })
-                }
-                className="rounded-lg px-3 py-2 text-sm font-semibold text-[#414846] transition hover:bg-[#f0edec] hover:text-[#01261f]"
-              >
-                For Restaurants
-              </button>
-            </nav>
-          </div>
-
-          <div className="flex items-center gap-3">
-            <div className="hidden md:flex items-center gap-2 rounded-full bg-[#f6f3f2] px-3 py-1.5 text-xs font-semibold text-[#414846]">
-              <Icon name="location_on" className="h-[17px] w-[17px] text-[#934a2d]" />
-              Addis Ababa 🇪🇹
-            </div>
-
-            <button
-              type="button"
-              aria-label="Notifications"
-              className="hidden sm:flex h-9 w-9 items-center justify-center rounded-full text-[#414846] transition hover:bg-[#f0edec] hover:text-[#01261f]"
-            >
-              <Icon name="notifications" className="h-[21px] w-[21px]" />
-            </button>
-
-            <Link
-              href="/login"
-              className="hidden sm:block rounded-lg px-3 py-2 text-sm font-semibold text-[#01261f] transition hover:bg-[#f0edec]"
-            >
-              Sign In
-            </Link>
-
-            <button
-              onClick={scrollToRestaurants}
-              className="hidden sm:flex items-center gap-2 rounded-lg bg-[#01261f] px-4 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-[#1a3c34]"
-            >
-              Find a Table
-              <Icon name="arrow_forward" className="h-[17px] w-[17px]" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setIsMobileMenuOpen((open) => !open)}
-              className="flex h-9 w-9 items-center justify-center rounded-full bg-[#01261f] text-white xl:hidden"
-              aria-label="Open menu"
-            >
-              <Icon name={isMobileMenuOpen ? "close" : "menu"} className="h-5 w-5" />
-            </button>
-          </div>
-        </div>
-
-        {isMobileMenuOpen && (
-          <div className="border-t border-[#c1c8c4]/30 bg-[#fcf9f8] px-5 py-4 shadow-lg xl:hidden">
-            <div className="mx-auto flex max-w-[1440px] flex-col gap-2">
-              <button
-                onClick={() => {
-                  setIsMobileMenuOpen(false);
-                  scrollToRestaurants();
-                }}
-                className="rounded-lg px-3 py-3 text-left text-sm font-semibold"
-              >
-                Explore Venues
-              </button>
-
-              <Link
-                href="/login"
-                onClick={() => setIsMobileMenuOpen(false)}
-                className="rounded-lg px-3 py-3 text-sm font-semibold"
-              >
-                Sign In
-              </Link>
-            </div>
-          </div>
-        )}
-      </header>
-
-      <main className="pt-20">
+    <div className="bg-[var(--page-background)] text-[var(--text-primary)]">
+      <div>
         {/* =========================================================
             HERO
         ========================================================== */}
@@ -759,9 +567,9 @@ export default function HomePage() {
             }}
           />
 
-          <div className="absolute inset-0 bg-[#01261f]/75" />
+          <div className="absolute inset-0 bg-[var(--brand-primary)]/75" />
 
-          <div className="absolute inset-0 bg-gradient-to-t from-[#01261f] via-[#01261f]/45 to-[#01261f]/25" />
+          <div className="absolute inset-0 bg-gradient-to-t from-[var(--brand-primary)] via-[var(--brand-primary)]/45 to-[var(--brand-primary)]/25" />
 
           <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_15%,rgba(1,38,31,.55)_100%)]" />
 
@@ -769,8 +577,8 @@ export default function HomePage() {
             <div className="flex flex-wrap justify-center gap-3">
               <div className="flex items-center gap-2 rounded-full bg-white/10 px-4 py-2 text-xs font-semibold uppercase tracking-wider text-white backdrop-blur-md">
                 <span className="relative flex h-2.5 w-2.5">
-                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#c5eadf] opacity-75" />
-                  <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-[#c5eadf]" />
+                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[var(--success-soft)] opacity-75" />
+                  <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-[var(--success-soft)]" />
                 </span>
                 Addis Ababa Live Seating
                 <span className="text-white/50">•</span>
@@ -779,21 +587,21 @@ export default function HomePage() {
                   : "Live venue network"}
               </div>
 
-              <div className="hidden items-center gap-2 rounded-full bg-[#934a2d]/90 px-4 py-2 text-xs font-semibold text-white backdrop-blur-md sm:flex">
+              <div className="hidden items-center gap-2 rounded-full bg-[var(--brand-secondary)]/90 px-4 py-2 text-xs font-semibold text-white backdrop-blur-md sm:flex">
                 <Icon name="local_fire_department" className="h-4 w-4" />
                 Prime tables available tonight
               </div>
             </div>
 
             <div className="flex max-w-4xl flex-col items-center gap-5 text-center">
-              <div className="inline-flex items-center gap-2 rounded-full bg-white/10 px-3 py-1.5 text-xs font-bold uppercase tracking-[0.2em] text-[#ffe088] backdrop-blur-sm">
+              <div className="inline-flex items-center gap-2 rounded-full bg-white/10 px-3 py-1.5 text-xs font-bold uppercase tracking-[0.2em] text-[var(--brand-accent)] backdrop-blur-sm">
                 <Icon name="stars" className="h-4 w-4" />
                 The Premier Hospitality Network of Ethiopia
               </div>
 
               <h1 className="font-serif text-4xl font-bold leading-[1.08] tracking-tight text-white sm:text-5xl lg:text-7xl">
                 Where Extraordinary Moments Meet{" "}
-                <span className="font-normal italic text-[#ffe088]">
+                <span className="font-normal italic text-[var(--brand-accent)]">
                   Ethiopian Hospitality
                 </span>
               </h1>
@@ -806,16 +614,16 @@ export default function HomePage() {
             </div>
 
             {/* RESERVATION BAR */}
-            <div className="w-full max-w-5xl rounded-2xl bg-white/95 p-4 shadow-2xl backdrop-blur-xl lg:p-6">
+            <div className="w-full max-w-5xl rounded-2xl bg-surface/95 p-4 text-text-primary shadow-2xl backdrop-blur-xl lg:p-6">
               <form
                 onSubmit={handleFindTables}
                 className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-12"
               >
-                <div className="flex items-center gap-3 rounded-xl bg-[#f6f3f2] p-3 lg:col-span-3">
-                  <Icon name="explore" className="text-[#934a2d]" />
+                <div className="flex items-center gap-3 rounded-xl bg-[var(--surface-muted)] p-3 lg:col-span-3">
+                  <Icon name="explore" className="text-[var(--brand-secondary)]" />
 
                   <div className="min-w-0 flex-1">
-                    <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#717976]">
+                    <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
                       Neighborhood
                     </label>
 
@@ -824,7 +632,7 @@ export default function HomePage() {
                       onChange={(event) =>
                         setNeighborhood(event.target.value)
                       }
-                      className="w-full truncate bg-transparent text-sm font-semibold text-[#1c1b1b] outline-none"
+                      className="w-full truncate bg-transparent text-sm font-semibold text-[var(--text-primary)] outline-none"
                     >
                       {neighborhoodOptions.map((option) => (
                         <option key={option} value={option}>
@@ -835,11 +643,11 @@ export default function HomePage() {
                   </div>
                 </div>
 
-                <div className="flex items-center gap-3 rounded-xl bg-[#f6f3f2] p-3 lg:col-span-3">
-                  <Icon name="calendar_today" className="text-[#934a2d]" />
+                <div className="flex items-center gap-3 rounded-xl bg-[var(--surface-muted)] p-3 lg:col-span-2">
+                  <Icon name="calendar_today" className="text-[var(--brand-secondary)]" />
 
                   <div className="min-w-0 flex-1">
-                    <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#717976]">
+                    <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
                       Date
                     </label>
 
@@ -850,16 +658,16 @@ export default function HomePage() {
                       onChange={(event) =>
                         setReservationDate(event.target.value)
                       }
-                      className="w-full bg-transparent text-sm font-semibold text-[#1c1b1b] outline-none"
+                      className="w-full bg-transparent text-sm font-semibold text-[var(--text-primary)] outline-none"
                     />
                   </div>
                 </div>
 
-                <div className="flex items-center gap-3 rounded-xl bg-[#f6f3f2] p-3 lg:col-span-3">
-                  <Icon name="schedule" className="text-[#934a2d]" />
+                <div className="flex items-center gap-3 rounded-xl bg-[var(--surface-muted)] p-3 lg:col-span-2">
+                  <Icon name="schedule" className="text-[var(--brand-secondary)]" />
 
                   <div className="min-w-0 flex-1">
-                    <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#717976]">
+                    <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
                       Time
                     </label>
 
@@ -869,16 +677,16 @@ export default function HomePage() {
                       onChange={(event) =>
                         setReservationTime(event.target.value)
                       }
-                      className="w-full bg-transparent text-sm font-semibold text-[#1c1b1b] outline-none"
+                      className="w-full bg-transparent text-sm font-semibold text-[var(--text-primary)] outline-none"
                     />
                   </div>
                 </div>
 
-                <div className="flex items-center gap-3 rounded-xl bg-[#f6f3f2] p-3 lg:col-span-1">
-                  <Icon name="group" className="text-[#934a2d]" />
+                <div className="flex items-center gap-3 rounded-xl bg-[var(--surface-muted)] p-3 lg:col-span-2">
+                  <Icon name="group" className="text-[var(--brand-secondary)]" />
 
                   <div className="min-w-0 flex-1">
-                    <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#717976]">
+                    <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
                       Guests
                     </label>
 
@@ -887,12 +695,12 @@ export default function HomePage() {
                       onChange={(event) =>
                         setPartySize(Number(event.target.value))
                       }
-                      className="w-full bg-transparent text-sm font-semibold outline-none"
+                      className="w-full bg-transparent text-sm font-semibold text-[var(--text-primary)] outline-none"
                     >
                       {Array.from({ length: 10 }, (_, index) => index + 1).map(
                         (size) => (
                           <option key={size} value={size}>
-                            {size}
+                            {size} {size === 1 ? "Guest" : "Guests"}
                           </option>
                         )
                       )}
@@ -903,7 +711,7 @@ export default function HomePage() {
                 <button
                   type="submit"
                   disabled={availabilityLoading}
-                  className="flex min-h-[60px] items-center justify-center gap-2 rounded-xl bg-[#01261f] px-5 text-sm font-bold tracking-wide text-white shadow-md transition hover:bg-[#1a3c34] disabled:cursor-not-allowed disabled:opacity-60 lg:col-span-2"
+                  className="flex min-h-[60px] items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-[var(--brand-primary)] px-5 text-sm font-bold tracking-wide text-white shadow-md transition hover:bg-[var(--brand-primary-hover)] disabled:cursor-not-allowed disabled:opacity-60 lg:col-span-3"
                 >
                   <Icon
                     name={availabilityLoading ? "progress_activity" : "search"}
@@ -917,14 +725,14 @@ export default function HomePage() {
               </form>
 
               {availabilityMessage && (
-                <div className="mt-4 rounded-xl border border-[#934a2d]/20 bg-[#fff7f3] px-4 py-3 text-sm font-medium text-[#78351a]">
+                <div className="mt-4 rounded-xl border border-[var(--brand-secondary)]/20 bg-[var(--error-soft)] px-4 py-3 text-sm font-medium text-[var(--error)]">
                   {availabilityMessage}
                 </div>
               )}
 
               <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-xs font-bold text-[#01261f]">
+                  <span className="text-xs font-bold text-[var(--brand-primary)]">
                     Curated Tastes:
                   </span>
 
@@ -959,7 +767,7 @@ export default function HomePage() {
                           scrollToRestaurants();
                         }
                       }}
-                      className="flex items-center gap-1 rounded-full bg-[#f0edec] px-2.5 py-1.5 text-xs font-medium text-[#1c1b1b] transition hover:bg-[#01261f] hover:text-white"
+                      className="flex items-center gap-1 rounded-full bg-[var(--surface-subtle)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--brand-primary)] hover:text-white"
                     >
                       <Icon name={icon as IconName} className="h-3.5 w-3.5" />
                       {label}
@@ -967,8 +775,8 @@ export default function HomePage() {
                   ))}
                 </div>
 
-                <div className="flex items-center gap-2 text-xs font-semibold text-[#01261f]">
-                  <Icon name="verified" className="h-4 w-4 text-[#934a2d]" />
+                <div className="flex items-center gap-2 text-xs font-semibold text-[var(--brand-primary)]">
+                  <Icon name="verified" className="h-4 w-4 text-[var(--brand-secondary)]" />
                   Secure reservations • No fake payment confirmation
                 </div>
               </div>
@@ -994,59 +802,59 @@ export default function HomePage() {
         {/* =========================================================
             METRICS
         ========================================================== */}
-        <section className="bg-[#f6f3f2] px-5 py-10 lg:px-16">
+        <section className="bg-[var(--surface-muted)] px-5 py-10 lg:px-16">
           <div className="mx-auto max-w-7xl">
             <div className="grid grid-cols-2 gap-6 md:grid-cols-4">
               <div className="text-center">
-                <div className="font-serif text-4xl font-bold text-[#01261f]">
+                <div className="font-serif text-4xl font-bold text-[var(--brand-primary)]">
                   {loadingRestaurants ? "…" : `${availableRestaurantCount}+`}
                 </div>
 
-                <div className="mt-1 text-sm font-medium text-[#717976]">
+                <div className="mt-1 text-sm font-medium text-[var(--text-muted)]">
                   Curated Venues
                 </div>
               </div>
 
               <div className="text-center">
-                <div className="font-serif text-4xl font-bold text-[#01261f]">
+                <div className="font-serif text-4xl font-bold text-[var(--brand-primary)]">
                   {totalReviews > 0
                     ? `${totalReviews.toLocaleString()}+`
                     : "Live"}
                 </div>
 
-                <div className="mt-1 text-sm font-medium text-[#717976]">
+                <div className="mt-1 text-sm font-medium text-[var(--text-muted)]">
                   Guest Reviews
                 </div>
               </div>
 
               <div className="text-center">
-                <div className="font-serif text-4xl font-bold text-[#01261f]">
+                <div className="font-serif text-4xl font-bold text-[var(--brand-primary)]">
                   {averageRating}
                 </div>
 
-                <div className="mt-1 flex items-center justify-center gap-1 text-sm font-medium text-[#717976]">
+                <div className="mt-1 flex items-center justify-center gap-1 text-sm font-medium text-[var(--text-muted)]">
                   Average Rating
-                  <Icon name="grade" className="h-[17px] w-[17px] text-[#934a2d]" />
+                  <Icon name="grade" className="h-[17px] w-[17px] text-[var(--brand-secondary)]" />
                 </div>
               </div>
 
               <div className="text-center">
-                <div className="font-serif text-4xl font-bold text-[#01261f]">
+                <div className="font-serif text-4xl font-bold text-[var(--brand-primary)]">
                   24/7
                 </div>
 
-                <div className="mt-1 text-sm font-medium text-[#717976]">
+                <div className="mt-1 text-sm font-medium text-[var(--text-muted)]">
                   Reservation Access
                 </div>
               </div>
             </div>
 
-            <div className="mt-10 border-t border-[#c1c8c4]/40 pt-8">
-              <div className="text-center text-[11px] font-bold uppercase tracking-[0.2em] text-[#717976]">
+            <div className="mt-10 border-t border-[var(--border)]/40 pt-8">
+              <div className="text-center text-[11px] font-bold uppercase tracking-[0.2em] text-[var(--text-muted)]">
                 Discover Addis Ababa&apos;s Dining Community
               </div>
 
-              <div className="mt-5 flex flex-wrap items-center justify-center gap-8 text-lg font-bold text-[#414846]/70 grayscale">
+              <div className="mt-5 flex flex-wrap items-center justify-center gap-8 text-lg font-bold text-[var(--text-secondary)]/70 grayscale">
                 <span>KATEGNA</span>
                 <span>YOD ABYSSINIA</span>
                 <span className="font-serif italic">CASTELLI</span>
@@ -1063,24 +871,23 @@ export default function HomePage() {
         ========================================================== */}
         <section
           id="restaurants"
-          className="bg-[#fcf9f8] px-5 py-16 lg:px-16 lg:py-24"
+          className="bg-[var(--page-background)] px-5 py-16 lg:px-16 lg:py-24"
         >
           <div className="mx-auto flex max-w-7xl flex-col gap-10">
             <div className="flex flex-col gap-6 md:flex-row md:items-end md:justify-between">
               <div className="max-w-xl">
-                <div className="flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-[#934a2d]">
+                <div className="flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-[var(--brand-secondary)]">
                   <Icon name="restaurant_menu" className="h-[18px] w-[18px]" />
                   Handpicked Culinary Destinations
                 </div>
 
-                <h2 className="mt-2 font-serif text-3xl font-bold text-[#01261f] sm:text-4xl">
+                <h2 className="mt-2 font-serif text-3xl font-bold text-[var(--brand-primary)] sm:text-4xl">
                   Curated Tables for Tonight in Addis
                 </h2>
 
-                <p className="mt-3 text-base leading-7 text-[#717976]">
-                  Real restaurants from your Laravel backend, with live
-                  restaurant information and direct access to the reservation
-                  experience.
+                <p className="mt-3 text-base leading-7 text-[var(--text-muted)]">
+                  Handpicked dining venues with live table availability and
+                  direct access to the {siteConfig.name} reservation experience.
                 </p>
               </div>
 
@@ -1092,8 +899,8 @@ export default function HomePage() {
                     onClick={() => setActiveFilter(filter.id)}
                     className={`flex shrink-0 items-center gap-1.5 rounded-full px-4 py-2 text-sm font-semibold transition ${
                       activeFilter === filter.id
-                        ? "bg-[#01261f] text-white shadow-sm"
-                        : "bg-[#f0edec] text-[#1c1b1b] hover:bg-[#e5e2e1]"
+                        ? "bg-[var(--brand-primary)] text-white shadow-sm"
+                        : "bg-[var(--surface-subtle)] text-[var(--text-primary)] hover:bg-[var(--border-subtle)]"
                     }`}
                   >
                     <Icon name={filter.icon as IconName} className="h-4 w-4" />
@@ -1103,8 +910,17 @@ export default function HomePage() {
               </div>
             </div>
 
+            {isDemoMode && (
+              <DemoModeBanner
+                reason={demoReason}
+                serverErrorMessage={serverErrorMessage}
+                onRetry={loadRestaurants}
+                retrying={loadingRestaurants}
+              />
+            )}
+
             {restaurantError && (
-              <div className="rounded-2xl border border-red-200 bg-red-50 p-5 text-sm font-medium text-red-700">
+              <div className="rounded-2xl border border-error bg-error-soft p-5 text-sm font-medium text-error">
                 {restaurantError}
               </div>
             )}
@@ -1116,31 +932,31 @@ export default function HomePage() {
                     key={index}
                     className="overflow-hidden rounded-2xl bg-white shadow-sm"
                   >
-                    <div className="h-56 animate-pulse bg-[#e5e2e1]" />
+                    <div className="h-56 animate-pulse bg-[var(--border-subtle)]" />
 
                     <div className="space-y-3 p-5">
-                      <div className="h-5 w-3/4 animate-pulse rounded bg-[#e5e2e1]" />
-                      <div className="h-3 w-1/2 animate-pulse rounded bg-[#e5e2e1]" />
-                      <div className="h-12 animate-pulse rounded bg-[#e5e2e1]" />
+                      <div className="h-5 w-3/4 animate-pulse rounded bg-[var(--border-subtle)]" />
+                      <div className="h-3 w-1/2 animate-pulse rounded bg-[var(--border-subtle)]" />
+                      <div className="h-12 animate-pulse rounded bg-[var(--border-subtle)]" />
                     </div>
                   </div>
                 ))}
               </div>
             ) : filteredRestaurants.length === 0 ? (
-              <div className="rounded-2xl bg-[#f6f3f2] p-10 text-center">
-                <Icon name="restaurant" className="h-9 w-9 text-[#717976]" />
+              <div className="rounded-2xl bg-[var(--surface-muted)] p-10 text-center">
+                <Icon name="restaurant" className="h-9 w-9 text-[var(--text-muted)]" />
 
-                <h3 className="mt-3 font-serif text-2xl font-bold text-[#01261f]">
+                <h3 className="mt-3 font-serif text-2xl font-bold text-[var(--brand-primary)]">
                   No restaurants match this filter
                 </h3>
 
-                <p className="mt-2 text-sm text-[#717976]">
+                <p className="mt-2 text-sm text-[var(--text-muted)]">
                   Try another experience or return to all venues.
                 </p>
 
                 <button
                   onClick={() => setActiveFilter("all")}
-                  className="mt-5 rounded-xl bg-[#01261f] px-5 py-3 text-sm font-bold text-white"
+                  className="mt-5 rounded-xl bg-[var(--brand-primary)] px-5 py-3 text-sm font-bold text-white"
                 >
                   Show All Venues
                 </button>
@@ -1167,7 +983,7 @@ export default function HomePage() {
                           }}
                         />
 
-                        <div className="absolute left-3 top-3 rounded-full bg-[#01261f]/90 px-3 py-1 text-xs font-bold text-white backdrop-blur-md">
+                        <div className="absolute left-3 top-3 rounded-full bg-[var(--brand-primary)]/90 px-3 py-1 text-xs font-bold text-white backdrop-blur-md">
                           {category}
                         </div>
 
@@ -1179,7 +995,7 @@ export default function HomePage() {
                               : "Save restaurant"
                           }
                           onClick={() => toggleFavorite(restaurant.id)}
-                          className="absolute right-3 top-3 flex h-9 w-9 items-center justify-center rounded-full bg-white/90 text-[#01261f] backdrop-blur-md transition hover:text-red-600"
+                          className="absolute right-3 top-3 flex h-9 w-9 items-center justify-center rounded-full bg-white/90 text-[var(--brand-primary)] backdrop-blur-md transition hover:text-error"
                         >
                           <Icon
                             name={favorites.includes(restaurant.id) ? "favorite" : "favorite_border"}
@@ -1187,13 +1003,13 @@ export default function HomePage() {
                           />
                         </button>
 
-                        <div className="absolute bottom-3 left-3 flex items-center gap-1 rounded-md bg-white/90 px-2.5 py-1 text-sm font-semibold text-[#1c1b1b] backdrop-blur-md">
-                          <Icon name="grade" className="h-4 w-4 text-[#934a2d]" />
+                        <div className="absolute bottom-3 left-3 flex items-center gap-1 rounded-md bg-white/90 px-2.5 py-1 text-sm font-semibold text-[var(--text-primary)] backdrop-blur-md">
+                          <Icon name="grade" className="h-4 w-4 text-[var(--brand-secondary)]" />
 
                           {rating > 0 ? rating.toFixed(1) : "New"}
 
                           {restaurant.reviews_count ? (
-                            <span className="text-xs text-[#717976]">
+                            <span className="text-xs text-[var(--text-muted)]">
                               ({restaurant.reviews_count})
                             </span>
                           ) : null}
@@ -1202,11 +1018,11 @@ export default function HomePage() {
 
                       <div className="flex flex-1 flex-col justify-between gap-5 p-5">
                         <div>
-                          <h3 className="font-serif text-xl font-bold text-[#01261f]">
+                          <h3 className="font-serif text-xl font-bold text-[var(--brand-primary)]">
                             {restaurant.name}
                           </h3>
 
-                          <p className="mt-1 text-xs font-semibold text-[#934a2d]">
+                          <p className="mt-1 text-xs font-semibold text-[var(--brand-secondary)]">
                             {restaurant.address ||
                               restaurant.city ||
                               "Addis Ababa"}
@@ -1215,23 +1031,23 @@ export default function HomePage() {
                               : ""}
                           </p>
 
-                          <p className="mt-3 line-clamp-3 text-sm leading-6 text-[#717976]">
+                          <p className="mt-3 line-clamp-3 text-sm leading-6 text-[var(--text-muted)]">
                             {getRestaurantDescription(restaurant)}
                           </p>
                         </div>
 
                         <div>
-                          <div className="mb-3 flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-[#717976]">
+                          <div className="mb-3 flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
                             <span>Reservation</span>
 
                             {restaurant.opening_time &&
                             restaurant.closing_time ? (
-                              <span className="text-[#43655c]">
+                              <span className="text-[var(--success)]">
                                 {restaurant.opening_time} –{" "}
                                 {restaurant.closing_time}
                               </span>
                             ) : (
-                              <span className="text-[#43655c]">
+                              <span className="text-[var(--success)]">
                                 Online booking
                               </span>
                             )}
@@ -1243,14 +1059,14 @@ export default function HomePage() {
                               onClick={() =>
                                 handleRestaurantBooking(restaurant)
                               }
-                              className="flex-1 rounded-xl bg-[#01261f] py-2.5 text-sm font-bold text-white transition hover:bg-[#1a3c34]"
+                              className="flex-1 rounded-xl bg-[var(--brand-primary)] py-2.5 text-sm font-bold text-white transition hover:bg-[var(--brand-primary-hover)]"
                             >
                               Reserve Table
                             </button>
 
                             <Link
                               href={`/restaurants/${restaurant.id}`}
-                              className="flex items-center justify-center rounded-xl border border-[#c1c8c4] px-3 text-[#01261f] transition hover:bg-[#f6f3f2]"
+                              className="flex items-center justify-center rounded-xl border border-[var(--border)] px-3 text-[var(--brand-primary)] transition hover:bg-[var(--surface-muted)]"
                               aria-label={`View ${restaurant.name}`}
                             >
                               <Icon name="arrow_forward" className="h-[18px] w-[18px]" />
@@ -1264,18 +1080,18 @@ export default function HomePage() {
               </div>
             )}
 
-            <div className="flex flex-col items-center justify-between gap-5 rounded-2xl bg-[#f6f3f2] p-6 sm:flex-row">
+            <div className="flex flex-col items-center justify-between gap-5 rounded-2xl bg-[var(--surface-muted)] p-6 sm:flex-row">
               <div className="flex items-center gap-3">
-                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-[#01261f] text-white">
+                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-[var(--brand-primary)] text-white">
                   <Icon name="map" className="h-6 w-6" />
                 </div>
 
                 <div>
-                  <h4 className="font-serif text-lg font-bold text-[#01261f]">
+                  <h4 className="font-serif text-lg font-bold text-[var(--brand-primary)]">
                     Looking for an unforgettable table?
                   </h4>
 
-                  <p className="text-sm text-[#717976]">
+                  <p className="text-sm text-[var(--text-muted)]">
                     Explore real restaurant availability across Addis Ababa.
                   </p>
                 </div>
@@ -1286,7 +1102,7 @@ export default function HomePage() {
                   setActiveFilter("all");
                   scrollToRestaurants();
                 }}
-                className="rounded-xl bg-[#01261f] px-6 py-3 text-sm font-bold text-white transition hover:bg-[#1a3c34]"
+                className="rounded-xl bg-[var(--brand-primary)] px-6 py-3 text-sm font-bold text-white transition hover:bg-[var(--brand-primary-hover)]"
               >
                 Explore All Venues →
               </button>
@@ -1299,19 +1115,19 @@ export default function HomePage() {
         ========================================================== */}
         <section
           id="technology"
-          className="bg-[#f6f3f2] px-5 py-20 lg:px-16"
+          className="bg-[var(--surface-muted)] px-5 py-20 lg:px-16"
         >
           <div className="mx-auto flex max-w-7xl flex-col gap-14">
             <div className="mx-auto max-w-2xl text-center">
-              <span className="text-xs font-bold uppercase tracking-[0.2em] text-[#934a2d]">
-                DINEET Technology
+                <span className="text-xs font-bold uppercase tracking-[0.2em] text-[var(--brand-secondary)]">
+                {siteConfig.name} Technology
               </span>
 
-              <h2 className="mt-3 font-serif text-3xl font-bold text-[#01261f] sm:text-4xl">
+              <h2 className="mt-3 font-serif text-3xl font-bold text-[var(--brand-primary)] sm:text-4xl">
                 Engineered for Effortless Addis Dining
               </h2>
 
-              <p className="mt-3 text-base leading-7 text-[#717976]">
+              <p className="mt-3 text-base leading-7 text-[var(--text-muted)]">
                 A modern reservation experience built around Ethiopian
                 hospitality, precise table selection, and your existing
                 restaurant backend.
@@ -1322,15 +1138,15 @@ export default function HomePage() {
               {/* FLOORPLAN */}
               <div className="flex flex-col justify-between gap-6 rounded-2xl bg-white p-8 shadow-sm transition hover:shadow-md">
                 <div>
-                  <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-[#f0edec] text-[#01261f]">
+                  <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-[var(--surface-subtle)] text-[var(--brand-primary)]">
                     <Icon name="grid_view" className="h-[26px] w-[26px]" />
                   </div>
 
-                  <h3 className="mt-4 font-serif text-2xl font-bold text-[#01261f]">
+                  <h3 className="mt-4 font-serif text-2xl font-bold text-[var(--brand-primary)]">
                     Interactive Floorplan
                   </h3>
 
-                  <p className="mt-3 text-sm leading-6 text-[#717976]">
+                  <p className="mt-3 text-sm leading-6 text-[var(--text-muted)]">
                     Give diners the ability to inspect seating options before
                     they enter the reservation journey.
                   </p>
@@ -1339,7 +1155,7 @@ export default function HomePage() {
                 <button
                   type="button"
                   onClick={() => setModalOpen(true)}
-                  className="rounded-xl bg-[#01261f] px-4 py-3 text-sm font-bold text-white transition hover:bg-[#1a3c34]"
+                  className="rounded-xl bg-[var(--brand-primary)] px-4 py-3 text-sm font-bold text-white transition hover:bg-[var(--brand-primary-hover)]"
                 >
                   Preview Interactive Floorplan
                 </button>
@@ -1351,24 +1167,24 @@ export default function HomePage() {
                 className="flex flex-col justify-between gap-6 rounded-2xl bg-white p-8 shadow-sm transition hover:shadow-md"
               >
                 <div>
-                  <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-[#f0edec] text-[#01261f]">
+                  <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-[var(--surface-subtle)] text-[var(--brand-primary)]">
                     <Icon name="smart_toy" className="h-[26px] w-[26px]" />
                   </div>
 
-                  <h3 className="mt-4 font-serif text-2xl font-bold text-[#01261f]">
+                  <h3 className="mt-4 font-serif text-2xl font-bold text-[var(--brand-primary)]">
                     Ask DINEET Concierge
                   </h3>
 
-                  <p className="mt-3 text-sm leading-6 text-[#717976]">
+                  <p className="mt-3 text-sm leading-6 text-[var(--text-muted)]">
                     Help diners discover restaurants based on cuisine,
                     atmosphere, fasting preferences, location, occasion, and
                     available tables.
                   </p>
                 </div>
 
-                <div className="rounded-xl bg-[#f6f3f2] p-4">
+                <div className="rounded-xl bg-[var(--surface-muted)] p-4">
                   <div className="flex items-start gap-2.5">
-                    <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#934a2d] text-[10px] font-bold text-white">
+                    <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[var(--brand-secondary)] text-[10px] font-bold text-white">
                       YOU
                     </div>
 
@@ -1379,11 +1195,11 @@ export default function HomePage() {
                   </div>
 
                   <div className="mt-3 flex items-start gap-2.5">
-                    <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#01261f] text-[10px] font-bold text-white">
+                    <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[var(--brand-primary)] text-[10px] font-bold text-white">
                       AI
                     </div>
 
-                    <div className="rounded-xl bg-[#01261f] p-3 text-xs leading-5 text-white shadow-sm">
+                    <div className="rounded-xl bg-[var(--brand-primary)] p-3 text-xs leading-5 text-white shadow-sm">
                       I&apos;ll help you find a matching restaurant and check
                       its real availability.
                     </div>
@@ -1394,27 +1210,27 @@ export default function HomePage() {
               {/* PAYMENT */}
               <div className="flex flex-col justify-between gap-6 rounded-2xl bg-white p-8 shadow-sm transition hover:shadow-md">
                 <div>
-                  <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-[#f0edec] text-[#01261f]">
+                  <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-[var(--surface-subtle)] text-[var(--brand-primary)]">
                     <Icon name="contactless" className="h-[26px] w-[26px]" />
                   </div>
 
-                  <h3 className="mt-4 font-serif text-2xl font-bold text-[#01261f]">
+                  <h3 className="mt-4 font-serif text-2xl font-bold text-[var(--brand-primary)]">
                     Local Payment Ready
                   </h3>
 
-                  <p className="mt-3 text-sm leading-6 text-[#717976]">
+                  <p className="mt-3 text-sm leading-6 text-[var(--text-muted)]">
                     The reservation journey is designed for Telebirr, CBE
                     Birr, and other Ethiopian payment providers.
                   </p>
                 </div>
 
-                <div className="rounded-xl bg-[#01261f] p-4 text-white shadow-md">
+                <div className="rounded-xl bg-[var(--brand-primary)] p-4 text-white shadow-md">
                   <div className="flex items-center justify-between">
                     <span className="font-serif font-bold">
                       DINEET RESERVATION
                     </span>
 
-                    <Icon name="qr_code_2" className="text-[#ffe088]" />
+                    <Icon name="qr_code_2" className="text-[var(--brand-accent)]" />
                   </div>
 
                   <div className="mt-4 grid grid-cols-2 gap-3 text-xs">
@@ -1443,22 +1259,22 @@ export default function HomePage() {
         ========================================================== */}
         <section
           id="operators"
-          className="relative overflow-hidden bg-[#01261f] px-5 py-20 text-white lg:px-16"
+          className="relative overflow-hidden bg-[var(--brand-primary)] px-5 py-20 text-white lg:px-16"
         >
-          <div className="absolute -right-40 -top-40 h-96 w-96 rounded-full bg-[#1a3c34]/50 blur-3xl" />
+          <div className="absolute -right-40 -top-40 h-96 w-96 rounded-full bg-[var(--brand-primary-hover)]/50 blur-3xl" />
 
-          <div className="absolute -bottom-20 -left-20 h-80 w-80 rounded-full bg-[#934a2d]/20 blur-3xl" />
+          <div className="absolute -bottom-20 -left-20 h-80 w-80 rounded-full bg-[var(--brand-secondary)]/20 blur-3xl" />
 
           <div className="relative z-10 mx-auto grid max-w-7xl grid-cols-1 items-center gap-12 lg:grid-cols-2">
             <div>
-              <div className="inline-flex items-center gap-2 rounded-full bg-[#1a3c34] px-3 py-1.5 text-xs font-bold uppercase tracking-wider text-[#c5eadf]">
+              <div className="inline-flex items-center gap-2 rounded-full bg-[var(--brand-primary-hover)] px-3 py-1.5 text-xs font-bold uppercase tracking-wider text-[var(--success-soft)]">
                 <Icon name="domain" className="h-4 w-4" />
                 DINEET for Restaurant Operators
               </div>
 
               <h2 className="mt-5 font-serif text-4xl font-bold leading-tight sm:text-5xl">
                 Turn Every Table into Memorable{" "}
-                <span className="italic text-[#ffe088]">
+                <span className="italic text-[var(--brand-accent)]">
                   Ethiopian Hospitality
                 </span>
               </h2>
@@ -1477,7 +1293,7 @@ export default function HomePage() {
                   ["check_circle", "Reservation Status Tracking"],
                 ].map(([icon, title]) => (
                   <div key={title} className="flex items-start gap-3">
-                    <Icon name={icon as IconName} className="mt-0.5 h-5 w-5 text-[#ffe088]" />
+                    <Icon name={icon as IconName} className="mt-0.5 h-5 w-5 text-[var(--brand-accent)]" />
 
                     <div>
                       <h4 className="text-sm font-bold">{title}</h4>
@@ -1493,7 +1309,7 @@ export default function HomePage() {
               <div className="mt-8 flex flex-wrap gap-3">
                 <Link
                   href="/register"
-                  className="flex items-center gap-2 rounded-xl bg-[#934a2d] px-6 py-3.5 text-sm font-bold text-white transition hover:bg-[#ffa17e] hover:text-[#4e1c0b]"
+                  className="flex items-center gap-2 rounded-xl bg-[var(--brand-secondary)] px-6 py-3.5 text-sm font-bold text-white transition hover:bg-[var(--brand-secondary-hover)] hover:text-[var(--error)]"
                 >
                   Partner With DINEET
                   <Icon name="arrow_forward" className="h-[18px] w-[18px]" />
@@ -1501,7 +1317,7 @@ export default function HomePage() {
 
                 <Link
                   href="/login"
-                  className="rounded-xl bg-[#1a3c34] px-6 py-3.5 text-sm font-semibold text-white transition hover:bg-[#c5eadf] hover:text-[#01261f]"
+                  className="rounded-xl bg-[var(--brand-primary-hover)] px-6 py-3.5 text-sm font-semibold text-white transition hover:bg-[var(--success-soft)] hover:text-[var(--brand-primary)]"
                 >
                   Operator Login
                 </Link>
@@ -1509,23 +1325,23 @@ export default function HomePage() {
             </div>
 
             {/* HOST TERMINAL */}
-            <div className="rounded-2xl bg-[#1a3c34]/90 p-5 shadow-2xl backdrop-blur-md">
+            <div className="rounded-2xl bg-[var(--brand-primary-hover)]/90 p-5 shadow-2xl backdrop-blur-md">
               <div className="flex items-center justify-between border-b border-white/10 pb-4">
                 <div className="flex items-center gap-3">
-                  <div className="h-3 w-3 animate-pulse rounded-full bg-[#c5eadf]" />
+                  <div className="h-3 w-3 animate-pulse rounded-full bg-[var(--success-soft)]" />
 
                   <div>
                     <span className="block text-sm font-bold">
                       Host Stand Terminal
                     </span>
 
-                    <span className="text-xs text-[#c5eadf]">
+                    <span className="text-xs text-[var(--success-soft)]">
                       Reservation Operations
                     </span>
                   </div>
                 </div>
 
-                <span className="rounded bg-[#01261f] px-2.5 py-1 text-xs font-semibold">
+                <span className="rounded bg-[var(--brand-primary)] px-2.5 py-1 text-xs font-semibold">
                   LIVE
                 </span>
               </div>
@@ -1553,7 +1369,7 @@ export default function HomePage() {
                 ].map((item) => (
                   <div
                     key={item.table}
-                    className="flex items-center justify-between rounded-xl bg-[#01261f]/90 p-3"
+                    className="flex items-center justify-between rounded-xl bg-[var(--brand-primary)]/90 p-3"
                   >
                     <div className="flex min-w-0 items-center gap-3">
                       <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white/10 text-xs font-bold">
@@ -1571,7 +1387,7 @@ export default function HomePage() {
                       </div>
                     </div>
 
-                    <span className="ml-3 shrink-0 rounded bg-[#1a3c34] px-2 py-1 text-[10px] font-bold text-[#c5eadf]">
+                    <span className="ml-3 shrink-0 rounded bg-[var(--brand-primary-hover)] px-2 py-1 text-[10px] font-bold text-[var(--success-soft)]">
                       {item.status}
                     </span>
                   </div>
@@ -1579,25 +1395,25 @@ export default function HomePage() {
               </div>
 
               <div className="mt-4 grid grid-cols-3 gap-2 text-center">
-                <div className="rounded-lg bg-[#01261f]/70 p-2.5">
+                <div className="rounded-lg bg-[var(--brand-primary)]/70 p-2.5">
                   <span className="block text-[10px] text-white/50">
                     Tables
                   </span>
                   <span className="text-sm font-bold">Live</span>
                 </div>
 
-                <div className="rounded-lg bg-[#01261f]/70 p-2.5">
+                <div className="rounded-lg bg-[var(--brand-primary)]/70 p-2.5">
                   <span className="block text-[10px] text-white/50">
                     Reservations
                   </span>
                   <span className="text-sm font-bold">Synced</span>
                 </div>
 
-                <div className="rounded-lg bg-[#01261f]/70 p-2.5">
+                <div className="rounded-lg bg-[var(--brand-primary)]/70 p-2.5">
                   <span className="block text-[10px] text-white/50">
                     Status
                   </span>
-                  <span className="text-sm font-bold text-[#c5eadf]">
+                  <span className="text-sm font-bold text-[var(--success-soft)]">
                     Online
                   </span>
                 </div>
@@ -1611,20 +1427,20 @@ export default function HomePage() {
         ========================================================== */}
         <section
           id="passport"
-          className="bg-[#fcf9f8] px-5 py-16 lg:px-16 lg:py-24"
+          className="bg-[var(--page-background)] px-5 py-16 lg:px-16 lg:py-24"
         >
           <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-12 md:flex-row">
             <div className="md:w-1/2">
-              <div className="flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-[#934a2d]">
+              <div className="flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-[var(--brand-secondary)]">
                 <Icon name="badge" className="h-5 w-5" />
                 The Mesob Dining Passport
               </div>
 
-              <h2 className="mt-3 font-serif text-3xl font-bold text-[#01261f] sm:text-4xl">
+              <h2 className="mt-3 font-serif text-3xl font-bold text-[var(--brand-primary)] sm:text-4xl">
                 Turn Every Dinner into a Passport Stamp
               </h2>
 
-              <p className="mt-4 text-base leading-7 text-[#717976]">
+              <p className="mt-4 text-base leading-7 text-[var(--text-muted)]">
                 Build your DINEET dining history as you explore restaurants
                 across Addis Ababa and discover new hospitality experiences.
               </p>
@@ -1636,11 +1452,11 @@ export default function HomePage() {
                   "Build your dining history and unlock future benefits",
                 ].map((text, index) => (
                   <div key={text} className="flex items-center gap-3">
-                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#ffdbcf] text-xs font-bold text-[#380d00]">
+                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[var(--error-soft)] text-xs font-bold text-[var(--error)]">
                       {index + 1}
                     </span>
 
-                    <span className="text-sm font-medium text-[#1c1b1b]">
+                    <span className="text-sm font-medium text-[var(--text-primary)]">
                       {text}
                     </span>
                   </div>
@@ -1649,26 +1465,26 @@ export default function HomePage() {
 
               <button
                 onClick={scrollToRestaurants}
-                className="mt-7 inline-flex items-center gap-2 rounded-xl bg-[#01261f] px-6 py-3 text-sm font-bold text-white transition hover:bg-[#1a3c34]"
+                className="mt-7 inline-flex items-center gap-2 rounded-xl bg-[var(--brand-primary)] px-6 py-3 text-sm font-bold text-white transition hover:bg-[var(--brand-primary-hover)]"
               >
                 Start Exploring
                 <Icon name="arrow_forward" className="h-[18px] w-[18px]" />
               </button>
             </div>
 
-            <div className="w-full max-w-md rounded-3xl bg-[#f0edec] p-6 shadow-xl md:w-1/2">
+            <div className="w-full max-w-md rounded-3xl bg-[var(--surface-subtle)] p-6 shadow-xl md:w-1/2">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                  <span className="font-serif text-xl font-bold text-[#01261f]">
+                  <span className="font-serif text-xl font-bold text-[var(--brand-primary)]">
                     ADDIS PASSPORT
                   </span>
 
-                  <span className="rounded bg-[#735c00] px-2 py-0.5 text-[10px] font-bold text-white">
+                  <span className="rounded bg-[var(--brand-accent-strong)] px-2 py-0.5 text-[10px] font-bold text-white">
                     GOLD
                   </span>
                 </div>
 
-                <Icon name="workspace_premium" className="h-[26px] w-[26px] text-[#934a2d]" />
+                <Icon name="workspace_premium" className="h-[26px] w-[26px] text-[var(--brand-secondary)]" />
               </div>
 
               <div className="mt-6 grid grid-cols-3 gap-3">
@@ -1679,14 +1495,14 @@ export default function HomePage() {
                   >
                     <Icon
                       name={index === 2 ? "local_fire_department" : "verified"}
-                      className="h-6 w-6 text-[#01261f]"
+                      className="h-6 w-6 text-[var(--brand-primary)]"
                     />
 
-                    <span className="mt-1 text-xs font-bold text-[#01261f]">
+                    <span className="mt-1 text-xs font-bold text-[var(--brand-primary)]">
                       {area}
                     </span>
 
-                    <span className="mt-1 text-[9px] uppercase text-[#717976]">
+                    <span className="mt-1 text-[9px] uppercase text-[var(--text-muted)]">
                       {index + 1} visit
                     </span>
                   </div>
@@ -1695,21 +1511,21 @@ export default function HomePage() {
 
               <div className="mt-4 rounded-xl bg-white p-4">
                 <div className="flex items-center justify-between text-xs">
-                  <span className="font-semibold text-[#01261f]">
+                  <span className="font-semibold text-[var(--brand-primary)]">
                     Dining progress
                   </span>
 
-                  <span className="font-bold text-[#934a2d]">3 / 5</span>
+                  <span className="font-bold text-[var(--brand-secondary)]">3 / 5</span>
                 </div>
 
-                <div className="mt-3 h-2.5 overflow-hidden rounded-full bg-[#e5e2e1]">
+                <div className="mt-3 h-2.5 overflow-hidden rounded-full bg-[var(--border-subtle)]">
                   <div
-                    className="h-full rounded-full bg-[#934a2d]"
+                    className="h-full rounded-full bg-[var(--brand-secondary)]"
                     style={{ width: "60%" }}
                   />
                 </div>
 
-                <p className="mt-2 text-[11px] text-[#717976]">
+                <p className="mt-2 text-[11px] text-[var(--text-muted)]">
                   Keep exploring Addis dining destinations to build your
                   passport.
                 </p>
@@ -1721,18 +1537,18 @@ export default function HomePage() {
         {/* =========================================================
             FINAL CTA
         ========================================================== */}
-        <section className="bg-[#f6f3f2] px-5 py-20 text-center lg:px-16">
+        <section className="bg-[var(--surface-muted)] px-5 py-20 text-center lg:px-16">
           <div className="mx-auto flex max-w-4xl flex-col items-center gap-6">
-            <div className="inline-flex items-center gap-2 rounded-full bg-white px-4 py-1.5 text-xs font-bold uppercase tracking-wider text-[#934a2d] shadow-sm">
+            <div className="inline-flex items-center gap-2 rounded-full bg-white px-4 py-1.5 text-xs font-bold uppercase tracking-wider text-[var(--brand-secondary)] shadow-sm">
               <Icon name="table_bar" className="h-[18px] w-[18px]" />
               Instant Reservation Access
             </div>
 
-            <h2 className="font-serif text-4xl font-bold tracking-tight text-[#01261f] sm:text-5xl">
+            <h2 className="font-serif text-4xl font-bold tracking-tight text-[var(--brand-primary)] sm:text-5xl">
               Your Table is Waiting in Addis Ababa.
             </h2>
 
-            <p className="max-w-xl text-lg leading-8 text-[#717976]">
+            <p className="max-w-xl text-lg leading-8 text-[var(--text-muted)]">
               Explore real restaurants, choose your preferred date and time,
               select your table, and move through the DINEET reservation
               experience.
@@ -1741,7 +1557,7 @@ export default function HomePage() {
             <div className="flex flex-wrap justify-center gap-4 pt-3">
               <button
                 onClick={scrollToRestaurants}
-                className="flex items-center gap-2 rounded-xl bg-[#01261f] px-8 py-4 text-sm font-bold text-white shadow-lg transition hover:scale-105 hover:bg-[#1a3c34]"
+                className="flex items-center gap-2 rounded-xl bg-[var(--brand-primary)] px-8 py-4 text-sm font-bold text-white shadow-lg transition hover:scale-105 hover:bg-[var(--brand-primary-hover)]"
               >
                 Reserve a Table
                 <Icon name="arrow_forward" className="h-5 w-5" />
@@ -1753,178 +1569,39 @@ export default function HomePage() {
                     .getElementById("concierge")
                     ?.scrollIntoView({ behavior: "smooth" })
                 }
-                className="flex items-center gap-2 rounded-xl bg-white px-8 py-4 text-sm font-semibold text-[#01261f] shadow-sm transition hover:bg-[#fcf9f8]"
+                className="flex items-center gap-2 rounded-xl bg-white px-8 py-4 text-sm font-semibold text-[var(--brand-primary)] shadow-sm transition hover:bg-[var(--page-background)]"
               >
-                <Icon name="chat" className="h-5 w-5 text-[#934a2d]" />
+                <Icon name="chat" className="h-5 w-5 text-[var(--brand-secondary)]" />
                 Ask DINEET
               </button>
             </div>
 
-            <div className="flex flex-wrap justify-center gap-6 pt-5 text-xs font-medium text-[#717976]">
+            <div className="flex flex-wrap justify-center gap-6 pt-5 text-xs font-medium text-[var(--text-muted)]">
               <span className="flex items-center gap-1.5">
-                <Icon name="bolt" className="h-[18px] w-[18px] text-[#01261f]" />
+                <Icon name="bolt" className="h-[18px] w-[18px] text-[var(--brand-primary)]" />
                 Real-time availability
               </span>
 
               <span className="flex items-center gap-1.5">
-                <Icon name="table_restaurant" className="h-[18px] w-[18px] text-[#01261f]" />
+                <Icon name="table_restaurant" className="h-[18px] w-[18px] text-[var(--brand-primary)]" />
                 Table selection
               </span>
 
               <span className="flex items-center gap-1.5">
-                <Icon name="lock" className="h-[18px] w-[18px] text-[#01261f]" />
+                <Icon name="lock" className="h-[18px] w-[18px] text-[var(--brand-primary)]" />
                 Secure reservation flow
               </span>
             </div>
           </div>
         </section>
-      </main>
-
-      {/* =========================================================
-          FOOTER
-      ========================================================== */}
-      <footer className="bg-[#f0edec] px-5 py-12 lg:px-16">
-        <div className="mx-auto max-w-7xl">
-          <div className="grid grid-cols-1 gap-10 pb-10 md:grid-cols-2 lg:grid-cols-5">
-            <div className="lg:col-span-2">
-              <div className="flex items-center gap-2">
-                <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#01261f] text-[#ffe088]">
-                  <Icon name="table_restaurant" className="h-5 w-5" />
-                </div>
-
-                <span className="font-serif text-2xl font-bold text-[#01261f]">
-                  DINEET
-                </span>
-              </div>
-
-              <p className="mt-4 font-serif text-xl italic text-[#01261f]">
-                Ethiopian Hospitality Reimagined
-              </p>
-
-              <p className="mt-3 max-w-md text-sm leading-6 text-[#717976]">
-                A modern dining reservation platform connecting guests with
-                restaurants across Addis Ababa.
-              </p>
-
-              <div className="mt-5 flex items-center gap-2 text-xs text-[#717976]">
-                <span>Payment-ready:</span>
-
-                <span className="rounded bg-[#e5e2e1] px-2 py-1 font-semibold text-[#1c1b1b]">
-                  Telebirr
-                </span>
-
-                <span className="rounded bg-[#e5e2e1] px-2 py-1 font-semibold text-[#1c1b1b]">
-                  CBE Birr
-                </span>
-              </div>
-            </div>
-
-            <div>
-              <h4 className="text-xs font-bold uppercase tracking-wider text-[#01261f]">
-                For Diners
-              </h4>
-
-              <div className="mt-4 flex flex-col gap-3 text-sm text-[#717976]">
-                <button onClick={scrollToRestaurants} className="text-left hover:text-[#01261f]">
-                  Explore Venues
-                </button>
-
-                <button
-                  onClick={() =>
-                    document
-                      .getElementById("technology")
-                      ?.scrollIntoView({ behavior: "smooth" })
-                  }
-                  className="text-left hover:text-[#01261f]"
-                >
-                  Dining Experiences
-                </button>
-
-                <button
-                  onClick={() =>
-                    document
-                      .getElementById("passport")
-                      ?.scrollIntoView({ behavior: "smooth" })
-                  }
-                  className="text-left hover:text-[#01261f]"
-                >
-                  Dining Passport
-                </button>
-              </div>
-            </div>
-
-            <div>
-              <h4 className="text-xs font-bold uppercase tracking-wider text-[#01261f]">
-                For Operators
-              </h4>
-
-              <div className="mt-4 flex flex-col gap-3 text-sm text-[#717976]">
-                <button
-                  onClick={() =>
-                    document
-                      .getElementById("operators")
-                      ?.scrollIntoView({ behavior: "smooth" })
-                  }
-                  className="text-left hover:text-[#01261f]"
-                >
-                  Restaurant Suite
-                </button>
-
-                <Link href="/login" className="hover:text-[#01261f]">
-                  Operator Portal
-                </Link>
-
-                <button
-                  onClick={() => setModalOpen(true)}
-                  className="text-left hover:text-[#01261f]"
-                >
-                  Floorplan & Tables
-                </button>
-              </div>
-            </div>
-
-            <div>
-              <h4 className="text-xs font-bold uppercase tracking-wider text-[#01261f]">
-                Account
-              </h4>
-
-              <div className="mt-4 flex flex-col gap-3 text-sm text-[#717976]">
-                <Link href="/login" className="hover:text-[#01261f]">
-                  Sign In
-                </Link>
-
-                <Link href="/register" className="hover:text-[#01261f]">
-                  Create Account
-                </Link>
-
-                <Link href="/reservations" className="hover:text-[#01261f]">
-                  My Reservations
-                </Link>
-              </div>
-            </div>
-          </div>
-
-          <div className="flex flex-col items-center justify-between gap-4 border-t border-[#c1c8c4]/40 pt-6 text-xs text-[#717976] md:flex-row">
-            <p>© 2026 DINEET Hospitality Technologies.</p>
-
-            <div className="flex items-center gap-5">
-              <span className="flex items-center gap-1.5">
-                <span className="h-2 w-2 rounded-full bg-[#01261f]" />
-                System Operational
-              </span>
-
-              <span>Addis Ababa, Ethiopia</span>
-            </div>
-          </div>
-        </div>
-      </footer>
+      </div>
 
       {/* =========================================================
           FLOORPLAN MODAL
       ========================================================== */}
       {modalOpen && (
         <div
-          className="fixed inset-0 z-[100] flex items-center justify-center bg-[#01261f]/75 p-3 backdrop-blur-md sm:p-6 md:p-10"
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-[var(--brand-primary)]/75 p-3 backdrop-blur-md sm:p-6 md:p-10"
           role="dialog"
           aria-modal="true"
           aria-labelledby="floorplan-title"
@@ -1936,9 +1613,9 @@ export default function HomePage() {
         >
           <div className="relative flex max-h-[92vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl md:rounded-3xl">
             {/* MODAL HEADER */}
-            <div className="flex flex-col gap-4 border-b border-[#c1c8c4]/30 bg-[#f6f3f2] p-4 sm:p-6 lg:flex-row lg:items-center lg:justify-between">
+            <div className="flex flex-col gap-4 border-b border-[var(--border)]/30 bg-[var(--surface-muted)] p-4 sm:p-6 lg:flex-row lg:items-center lg:justify-between">
               <div className="flex items-center gap-3">
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#01261f] text-white">
+                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--brand-primary)] text-white">
                   <Icon name="view_in_ar" className="" />
                 </div>
 
@@ -1946,17 +1623,17 @@ export default function HomePage() {
                   <div className="flex items-center gap-2">
                     <h2
                       id="floorplan-title"
-                      className="font-serif text-lg font-bold text-[#01261f] sm:text-xl"
+                      className="font-serif text-lg font-bold text-[var(--brand-primary)] sm:text-xl"
                     >
                       Interactive Table Preview
                     </h2>
 
-                    <span className="rounded-full bg-[#c5eadf] px-2 py-0.5 text-[10px] font-bold text-[#00201a]">
+                    <span className="rounded-full bg-[var(--success-soft)] px-2 py-0.5 text-[10px] font-bold text-[var(--brand-primary)]">
                       DINEET
                     </span>
                   </div>
 
-                  <p className="mt-1 text-xs text-[#717976]">
+                  <p className="mt-1 text-xs text-[var(--text-muted)]">
                     Choose a seating style and continue into your reservation.
                   </p>
                 </div>
@@ -1965,7 +1642,7 @@ export default function HomePage() {
               <button
                 type="button"
                 onClick={() => setModalOpen(false)}
-                className="absolute right-4 top-4 flex h-9 w-9 items-center justify-center rounded-full bg-white text-[#414846] shadow-sm transition hover:text-[#01261f] lg:static"
+                className="absolute right-4 top-4 flex h-9 w-9 items-center justify-center rounded-full bg-white text-[var(--text-secondary)] shadow-sm transition hover:text-[var(--brand-primary)] lg:static"
                 aria-label="Close floorplan"
               >
                 <Icon name="close" className="" />
@@ -1974,7 +1651,7 @@ export default function HomePage() {
 
             <div className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto lg:grid-cols-12 lg:overflow-hidden">
               {/* FLOORPLAN */}
-              <div className="border-b border-[#c1c8c4]/30 bg-[#fcf9f8] p-4 sm:p-6 lg:col-span-7 lg:border-b-0 lg:border-r">
+              <div className="border-b border-[var(--border)]/30 bg-[var(--page-background)] p-4 sm:p-6 lg:col-span-7 lg:border-b-0 lg:border-r">
                 <div className="flex gap-2 overflow-x-auto pb-3">
                   {[
                     ["all", "All Tables"],
@@ -1992,8 +1669,8 @@ export default function HomePage() {
                       }
                       className={`shrink-0 rounded-lg px-3 py-2 text-xs font-bold transition ${
                         tableFilter === id
-                          ? "bg-[#01261f] text-white"
-                          : "bg-[#e5e2e1] text-[#1c1b1b]"
+                          ? "bg-[var(--brand-primary)] text-white"
+                          : "bg-[var(--border-subtle)] text-[var(--text-primary)]"
                       }`}
                     >
                       {label}
@@ -2001,14 +1678,14 @@ export default function HomePage() {
                   ))}
                 </div>
 
-                <div className="relative aspect-[4/3] overflow-hidden rounded-2xl border border-[#c1c8c4]/30 bg-[#f0edec] p-4 shadow-inner sm:aspect-[16/10] sm:p-6">
-                  <div className="flex items-center justify-between rounded-lg bg-white/80 px-3 py-2 text-[10px] text-[#414846] backdrop-blur">
-                    <div className="flex items-center gap-1.5 font-semibold text-[#01261f]">
-                      <Icon name="panorama" className="h-[15px] w-[15px] text-[#934a2d]" />
+                <div className="relative aspect-[4/3] overflow-hidden rounded-2xl border border-[var(--border)]/30 bg-[var(--surface-subtle)] p-4 shadow-inner sm:aspect-[16/10] sm:p-6">
+                  <div className="flex items-center justify-between rounded-lg bg-white/80 px-3 py-2 text-[10px] text-[var(--text-secondary)] backdrop-blur">
+                    <div className="flex items-center gap-1.5 font-semibold text-[var(--brand-primary)]">
+                      <Icon name="panorama" className="h-[15px] w-[15px] text-[var(--brand-secondary)]" />
                       Window & Skyline Seating
                     </div>
 
-                    <span className="hidden rounded bg-[#f0edec] px-2 py-0.5 text-[9px] uppercase sm:inline">
+                    <span className="hidden rounded bg-[var(--surface-subtle)] px-2 py-0.5 text-[9px] uppercase sm:inline">
                       Live Preview
                     </span>
                   </div>
@@ -2037,12 +1714,12 @@ export default function HomePage() {
                                 : "col-span-2 row-span-2",
                             "rounded-2xl p-3 text-left transition",
                             selected
-                              ? "bg-[#01261f] text-white ring-4 ring-[#ffe088] shadow-xl"
+                              ? "bg-[var(--brand-primary)] text-white ring-4 ring-[var(--brand-accent)] shadow-xl"
                               : table.status === "available"
-                                ? "bg-white text-[#01261f] border-2 border-[#43655c] hover:scale-[1.02]"
+                                ? "bg-white text-[var(--brand-primary)] border-2 border-[var(--success)] hover:scale-[1.02]"
                                 : table.status === "reserved"
-                                  ? "bg-[#ffdbcf] text-[#380d00]"
-                                  : "bg-[#e5e2e1] text-[#717976] opacity-70",
+                                  ? "bg-[var(--error-soft)] text-[var(--error)]"
+                                  : "bg-[var(--border-subtle)] text-[var(--text-muted)] opacity-70",
                           ].join(" ")}
                         >
                           <div className="flex items-center justify-between">
@@ -2053,12 +1730,12 @@ export default function HomePage() {
                             <span
                               className={`rounded-full px-2 py-0.5 text-[9px] font-bold uppercase ${
                                 selected
-                                  ? "bg-[#c5eadf] text-[#00201a]"
+                                  ? "bg-[var(--success-soft)] text-[var(--brand-primary)]"
                                   : table.status === "available"
-                                    ? "bg-[#c5eadf] text-[#00201a]"
+                                    ? "bg-[var(--success-soft)] text-[var(--brand-primary)]"
                                     : table.status === "reserved"
-                                      ? "bg-[#934a2d] text-white"
-                                      : "bg-[#dcd9d9] text-[#717976]"
+                                      ? "bg-[var(--brand-secondary)] text-white"
+                                      : "bg-[var(--border-subtle)] text-[var(--text-muted)]"
                               }`}
                             >
                               {selected ? "Selected" : table.status}
@@ -2068,7 +1745,7 @@ export default function HomePage() {
                           <div className="my-3">
                             <div
                               className={`font-serif text-sm font-bold ${
-                                selected ? "text-[#ffe088]" : ""
+                                selected ? "text-[var(--brand-accent)]" : ""
                               }`}
                             >
                               {table.title}
@@ -2078,7 +1755,7 @@ export default function HomePage() {
                               className={`mt-1 text-[10px] ${
                                 selected
                                   ? "text-white/70"
-                                  : "text-[#717976]"
+                                  : "text-[var(--text-muted)]"
                               }`}
                             >
                               {table.capacity}
@@ -2088,8 +1765,8 @@ export default function HomePage() {
                           <div
                             className={`border-t pt-2 text-[9px] ${
                               selected
-                                ? "border-white/20 text-[#c5eadf]"
-                                : "border-[#c1c8c4]/40 text-[#717976]"
+                                ? "border-white/20 text-[var(--success-soft)]"
+                                : "border-[var(--border)]/40 text-[var(--text-muted)]"
                             }`}
                           >
                             {table.seating}
@@ -2098,14 +1775,14 @@ export default function HomePage() {
                       );
                     })}
 
-                    <div className="col-span-2 row-span-2 flex flex-col items-center justify-center rounded-2xl border border-[#cba72f]/40 bg-[#cba72f]/10 p-2 text-center">
-                      <Icon name="local_cafe" className="h-6 w-6 animate-pulse  text-[#735c00]" />
+                    <div className="col-span-2 row-span-2 flex flex-col items-center justify-center rounded-2xl border border-[var(--brand-accent)]/40 bg-[var(--brand-accent)]/10 p-2 text-center">
+                      <Icon name="local_cafe" className="h-6 w-6 animate-pulse  text-[var(--brand-accent-strong)]" />
 
-                      <span className="mt-1 font-serif text-xs font-bold text-[#4e3d00]">
+                      <span className="mt-1 font-serif text-xs font-bold text-[var(--brand-accent-strong)]">
                         Heritage Buna
                       </span>
 
-                      <span className="mt-1 text-[9px] text-[#717976]">
+                      <span className="mt-1 text-[9px] text-[var(--text-muted)]">
                         Cultural experience
                       </span>
                     </div>
@@ -2114,22 +1791,22 @@ export default function HomePage() {
 
                 <div className="mt-4 flex flex-wrap gap-4 text-xs">
                   <span className="flex items-center gap-1.5">
-                    <span className="h-3 w-3 rounded-full bg-[#43655c]" />
+                    <span className="h-3 w-3 rounded-full bg-[var(--success)]" />
                     Available
                   </span>
 
                   <span className="flex items-center gap-1.5">
-                    <span className="h-3 w-3 rounded-full bg-[#01261f] ring-2 ring-[#ffe088]" />
+                    <span className="h-3 w-3 rounded-full bg-[var(--brand-primary)] ring-2 ring-[var(--brand-accent)]" />
                     Selected
                   </span>
 
                   <span className="flex items-center gap-1.5">
-                    <span className="h-3 w-3 rounded-full bg-[#934a2d]" />
+                    <span className="h-3 w-3 rounded-full bg-[var(--brand-secondary)]" />
                     Reserved
                   </span>
 
                   <span className="flex items-center gap-1.5">
-                    <span className="h-3 w-3 rounded-full bg-[#c1c8c4]" />
+                    <span className="h-3 w-3 rounded-full bg-[var(--border)]" />
                     Occupied
                   </span>
                 </div>
@@ -2145,11 +1822,11 @@ export default function HomePage() {
                       className="h-full w-full object-cover"
                     />
 
-                    <div className="absolute inset-0 bg-gradient-to-t from-[#01261f]/80 to-transparent" />
+                    <div className="absolute inset-0 bg-gradient-to-t from-[var(--brand-primary)]/80 to-transparent" />
 
                     <div className="absolute bottom-3 left-3 right-3 flex items-end justify-between text-white">
                       <div>
-                        <div className="text-xs font-semibold text-[#ffe088]">
+                        <div className="text-xs font-semibold text-[var(--brand-accent)]">
                           {selectedTable.status === "available"
                             ? "Available Seating"
                             : selectedTable.status}
@@ -2160,80 +1837,80 @@ export default function HomePage() {
                         </h3>
                       </div>
 
-                      <span className="rounded bg-[#01261f] px-2 py-1 text-xs font-bold">
+                      <span className="rounded bg-[var(--brand-primary)] px-2 py-1 text-xs font-bold">
                         {selectedTable.capacity}
                       </span>
                     </div>
                   </div>
 
-                  <h3 className="mt-5 font-serif text-2xl font-bold text-[#01261f]">
+                  <h3 className="mt-5 font-serif text-2xl font-bold text-[var(--brand-primary)]">
                     {selectedTable.title}
                   </h3>
 
-                  <p className="mt-2 text-sm leading-6 text-[#717976]">
+                  <p className="mt-2 text-sm leading-6 text-[var(--text-muted)]">
                     {selectedTable.description}
                   </p>
 
                   <div className="mt-5 grid grid-cols-2 gap-2.5">
-                    <div className="rounded-xl bg-[#f6f3f2] p-3">
-                      <span className="block text-[10px] font-bold uppercase text-[#717976]">
+                    <div className="rounded-xl bg-[var(--surface-muted)] p-3">
+                      <span className="block text-[10px] font-bold uppercase text-[var(--text-muted)]">
                         Seating
                       </span>
 
-                      <span className="mt-1 block text-xs font-semibold text-[#01261f]">
+                      <span className="mt-1 block text-xs font-semibold text-[var(--brand-primary)]">
                         {selectedTable.seating}
                       </span>
                     </div>
 
-                    <div className="rounded-xl bg-[#f6f3f2] p-3">
-                      <span className="block text-[10px] font-bold uppercase text-[#717976]">
+                    <div className="rounded-xl bg-[var(--surface-muted)] p-3">
+                      <span className="block text-[10px] font-bold uppercase text-[var(--text-muted)]">
                         Sound
                       </span>
 
-                      <span className="mt-1 block text-xs font-semibold text-[#01261f]">
+                      <span className="mt-1 block text-xs font-semibold text-[var(--brand-primary)]">
                         {selectedTable.sound}
                       </span>
                     </div>
 
-                    <div className="rounded-xl bg-[#f6f3f2] p-3">
-                      <span className="block text-[10px] font-bold uppercase text-[#717976]">
+                    <div className="rounded-xl bg-[var(--surface-muted)] p-3">
+                      <span className="block text-[10px] font-bold uppercase text-[var(--text-muted)]">
                         Lighting
                       </span>
 
-                      <span className="mt-1 block text-xs font-semibold text-[#01261f]">
+                      <span className="mt-1 block text-xs font-semibold text-[var(--brand-primary)]">
                         {selectedTable.lighting}
                       </span>
                     </div>
 
-                    <div className="rounded-xl bg-[#f6f3f2] p-3">
-                      <span className="block text-[10px] font-bold uppercase text-[#717976]">
+                    <div className="rounded-xl bg-[var(--surface-muted)] p-3">
+                      <span className="block text-[10px] font-bold uppercase text-[var(--text-muted)]">
                         Dietary
                       </span>
 
-                      <span className="mt-1 block text-xs font-semibold text-[#01261f]">
+                      <span className="mt-1 block text-xs font-semibold text-[var(--brand-primary)]">
                         {selectedTable.dietary}
                       </span>
                     </div>
                   </div>
                 </div>
 
-                <div className="border-t border-[#c1c8c4]/30 pt-5">
+                <div className="border-t border-[var(--border)]/30 pt-5">
                   <div className="flex items-end justify-between">
                     <div>
-                      <span className="block text-[10px] font-bold uppercase text-[#717976]">
+                      <span className="block text-[10px] font-bold uppercase text-[var(--text-muted)]">
                         Holding Deposit
                       </span>
 
-                      <span className="font-serif text-2xl font-bold text-[#01261f]">
+                      <span className="font-serif text-2xl font-bold text-[var(--brand-primary)]">
                         {selectedTable.deposit.toLocaleString()} ETB
                       </span>
 
-                      <span className="ml-1 text-[10px] text-[#717976]">
+                      <span className="ml-1 text-[10px] text-[var(--text-muted)]">
                         when applicable
                       </span>
                     </div>
 
-                    <span className="flex items-center gap-1 text-xs font-semibold text-[#43655c]">
+                    <span className="flex items-center gap-1 text-xs font-semibold text-[var(--success)]">
                       <Icon name="verified" className="h-[15px] w-[15px]" />
                       Reservation Ready
                     </span>
@@ -2261,7 +1938,7 @@ export default function HomePage() {
                           `/restaurants/${restaurant.id}/reserve?${params.toString()}`
                         );
                       }}
-                      className="flex-1 rounded-xl bg-[#01261f] py-3 text-sm font-bold text-white transition hover:bg-[#1a3c34] disabled:cursor-not-allowed disabled:bg-[#c1c8c4]"
+                      className="flex-1 rounded-xl bg-[var(--brand-primary)] py-3 text-sm font-bold text-white transition hover:bg-[var(--brand-primary-hover)] disabled:cursor-not-allowed disabled:bg-[var(--border)]"
                     >
                       {selectedTable.status === "available"
                         ? "Continue Reservation"
@@ -2271,7 +1948,7 @@ export default function HomePage() {
                     <button
                       type="button"
                       onClick={() => setModalOpen(false)}
-                      className="rounded-xl border border-[#934a2d] px-4 text-sm font-semibold text-[#934a2d] transition hover:bg-[#fff7f3]"
+                      className="rounded-xl border border-[var(--brand-secondary)] px-4 text-sm font-semibold text-[var(--brand-secondary)] transition hover:bg-[var(--error-soft)]"
                     >
                       Close
                     </button>

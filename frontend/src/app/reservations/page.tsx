@@ -1,7 +1,10 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
-import api from '@/lib/api';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
+import api, { ApiError } from '@/lib/api';
+import DemoModeBanner from '@/components/common/DemoModeBanner';
+import { fetchUserReservations } from '@/lib/restaurantService';
 import {
   FiCalendar,
   FiClock,
@@ -61,6 +64,7 @@ interface Reservation {
 
   created_at: string;
   updated_at?: string;
+  isDemo?: boolean;
 }
 
 interface ReservationsResponse {
@@ -80,22 +84,22 @@ interface ReservationsResponse {
 
 const statusStyles: Record<string, string> = {
   pending:
-    'bg-yellow-500/10 text-yellow-400 border-yellow-500/30',
+    'bg-warning-soft/10 text-warning border-warning/30',
 
   confirmed:
-    'bg-blue-500/10 text-blue-400 border-blue-500/30',
+    'bg-info/10 text-info border-info/30',
 
   seated:
-    'bg-emerald-500/10 text-emerald-400 border-emerald-500/30',
+    'bg-brand-hover/10 text-success border-success/30',
 
   completed:
-    'bg-gray-500/10 text-gray-400 border-gray-500/30',
+    'bg-surface-muted/10 text-text-secondary border-border/30',
 
   cancelled:
-    'bg-red-500/10 text-red-400 border-red-500/30',
+    'bg-error-soft text-error border-error/30',
 
   declined:
-    'bg-red-500/10 text-red-400 border-red-500/30',
+    'bg-error-soft text-error border-error/30',
 };
 
 /**
@@ -370,105 +374,46 @@ export default function ReservationsPage() {
   const [error, setError] =
     useState('');
 
+  const [authRequired, setAuthRequired] =
+    useState(false);
+
+  const [isDemoMode, setIsDemoMode] =
+    useState(false);
+
   const [cancellingId, setCancellingId] =
     useState<number | null>(null);
 
-  /**
-   * Fetch all reservations once.
-   *
-   * IMPORTANT:
-   *
-   * The backend ReservationController@index
-   * currently does not filter by ?type=upcoming
-   * or ?type=past.
-   *
-   * Therefore we fetch the user's reservations
-   * and perform the Upcoming/Past filtering here.
-   */
-  useEffect(() => {
-    const fetchReservations =
-      async () => {
-        setLoading(true);
-        setError('');
+  const loadReservations = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    setAuthRequired(false);
 
-        try {
-          const response =
-            await api.get<ReservationsResponse>(
-              '/reservations'
-            );
+    try {
+      const result = await fetchUserReservations();
+      setReservations(result.reservations as Reservation[]);
+      setIsDemoMode(result.isDemo);
+    } catch (err) {
+      console.error('Failed to fetch reservations:', err);
+      setIsDemoMode(false);
 
-          const responseData =
-            response.data;
-
-          let fetchedReservations: Reservation[] =
-            [];
-
-          /**
-           * Possible Laravel response:
-           *
-           * data: [...]
-           */
-          if (
-            Array.isArray(
-              responseData.data
-            )
-          ) {
-            fetchedReservations =
-              responseData.data;
-          }
-
-          /**
-           * Possible Laravel paginated response:
-           *
-           * data: {
-           *   data: [...]
-           * }
-           */
-          else if (
-            responseData.data &&
-            typeof responseData.data ===
-              'object' &&
-            Array.isArray(
-              responseData.data.data
-            )
-          ) {
-            fetchedReservations =
-              responseData.data.data;
-          }
-
-          /**
-           * Fallback:
-           *
-           * reservations: [...]
-           */
-          else if (
-            Array.isArray(
-              responseData.reservations
-            )
-          ) {
-            fetchedReservations =
-              responseData.reservations;
-          }
-
-          setReservations(
-            fetchedReservations
-          );
-        } catch (err) {
-          console.error(
-            'Failed to fetch reservations:',
-            err
-          );
-
-          setError(
-            'Failed to load your reservations.'
-          );
-        } finally {
-          setLoading(false);
-        }
-      };
-
-    fetchReservations();
+      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+        setAuthRequired(true);
+        setError('Please sign in to view your personal reservations.');
+      } else {
+        setError(
+          err instanceof Error
+            ? err.message
+            : 'Failed to load your reservations.'
+        );
+      }
+    } finally {
+      setLoading(false);
+    }
   }, []);
+
+  useEffect(() => {
+    void loadReservations();
+  }, [loadReservations]);
 
   /**
    * Filter reservations locally for the
@@ -573,24 +518,41 @@ export default function ReservationsPage() {
   };
 
   return (
-    <div className="min-h-screen bg-gray-950">
+    <div className="min-h-screen bg-page">
       <div className="max-w-5xl mx-auto px-4 py-10">
         {/* Page Header */}
         <div className="mb-8">
-          <h1 className="text-3xl md:text-4xl font-bold text-white">
+          <h1 className="font-serif text-3xl md:text-4xl font-bold text-text-primary">
             My Reservations
           </h1>
 
-          <p className="text-gray-400 mt-2">
+          <p className="text-text-secondary mt-2">
             View and manage your restaurant
             reservations.
           </p>
         </div>
 
+        {isDemoMode && (
+          <DemoModeBanner
+            message="Demo Mode: Backend server is unreachable. Showing sample demo reservations (not saved to a database)."
+            onRetry={loadReservations}
+            retrying={loading}
+            className="mb-6"
+          />
+        )}
+
         {/* Error */}
         {error && (
-          <div className="mb-6 bg-red-900/30 border border-red-700 text-red-300 px-4 py-3 rounded-lg">
-            {error}
+          <div className="mb-6 flex flex-col gap-3 rounded-xl border border-error bg-error-soft/30 px-4 py-3 text-error sm:flex-row sm:items-center sm:justify-between">
+            <span>{error}</span>
+            {authRequired && (
+              <Link
+                href="/login?redirect=/reservations"
+                className="inline-flex shrink-0 items-center justify-center rounded-lg bg-brand px-4 py-2 text-xs font-semibold text-white transition hover:bg-brand-hover"
+              >
+                Sign In
+              </Link>
+            )}
           </div>
         )}
 
@@ -610,8 +572,8 @@ export default function ReservationsPage() {
               }
               className={`px-6 py-2.5 rounded-lg font-medium capitalize transition ${
                 activeTab === tab
-                  ? 'bg-emerald-600 text-white shadow-lg shadow-emerald-900/20'
-                  : 'bg-gray-800 text-gray-400 hover:text-white hover:bg-gray-700'
+                  ? 'bg-brand text-white shadow-lg shadow-brand/20'
+                  : 'bg-surface-muted text-text-secondary hover:text-text-primary hover:bg-surface-subtle'
               }`}
             >
               {tab}
@@ -622,19 +584,19 @@ export default function ReservationsPage() {
         {/* Loading */}
         {loading ? (
           <div className="flex justify-center py-24">
-            <div className="animate-spin rounded-full h-12 w-12 border-t-2 border-emerald-500 border-gray-800" />
+            <div className="animate-spin rounded-full h-12 w-12 border-t-2 border-success border-border" />
           </div>
         ) : visibleReservations.length ===
           0 ? (
           /* Empty State */
-          <div className="text-center py-20 bg-gray-900 rounded-2xl border border-gray-800">
-            <FiCalendar className="mx-auto w-12 h-12 text-gray-600 mb-4" />
+          <div className="text-center py-20 bg-surface rounded-2xl border border-border">
+            <FiCalendar className="mx-auto w-12 h-12 text-text-muted mb-4" />
 
-            <p className="text-gray-300 text-lg font-medium">
+            <p className="text-text-secondary text-lg font-medium">
               No {activeTab} reservations
             </p>
 
-            <p className="text-gray-600 mt-2 max-w-md mx-auto">
+            <p className="text-text-muted mt-2 max-w-md mx-auto">
               {activeTab ===
               'upcoming'
                 ? 'Browse restaurants and make a reservation to get started.'
@@ -672,7 +634,7 @@ export default function ReservationsPage() {
                 return (
                   <div
                     key={reservation.id}
-                    className="bg-gray-900 rounded-2xl border border-gray-800 hover:border-gray-700 transition overflow-hidden"
+                    className="bg-surface rounded-2xl border border-border hover:border-border transition overflow-hidden"
                   >
                     {/* Top Section */}
                     <div className="p-6">
@@ -680,7 +642,7 @@ export default function ReservationsPage() {
                         {/* Restaurant + Status */}
                         <div className="flex-1 min-w-0">
                           <div className="flex flex-wrap items-center gap-3 mb-4">
-                            <h2 className="text-xl font-semibold text-white truncate">
+                            <h2 className="text-xl font-semibold text-text-primary truncate">
                               {restaurantName}
                             </h2>
 
@@ -701,22 +663,28 @@ export default function ReservationsPage() {
                                   1
                                 )}
                             </span>
+
+                            {reservation.isDemo && (
+                              <span className="rounded-full border border-warning/40 bg-warning-soft px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider text-warning">
+                                Demo Preview
+                              </span>
+                            )}
                           </div>
 
                           {/* Reservation Details */}
                           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                             {/* Date */}
                             <div className="flex items-center gap-3">
-                              <div className="w-10 h-10 rounded-lg bg-gray-800 flex items-center justify-center shrink-0">
-                                <FiCalendar className="w-5 h-5 text-emerald-400" />
+                              <div className="w-10 h-10 rounded-lg bg-surface-muted flex items-center justify-center shrink-0">
+                                <FiCalendar className="w-5 h-5 text-success" />
                               </div>
 
                               <div className="min-w-0">
-                                <p className="text-xs text-gray-500">
+                                <p className="text-xs text-text-muted">
                                   Date
                                 </p>
 
-                                <p className="text-sm text-gray-200 font-medium">
+                                <p className="text-sm text-text-primary font-medium">
                                   {formatDate(
                                     reservationDate
                                   )}
@@ -726,16 +694,16 @@ export default function ReservationsPage() {
 
                             {/* Time */}
                             <div className="flex items-center gap-3">
-                              <div className="w-10 h-10 rounded-lg bg-gray-800 flex items-center justify-center shrink-0">
-                                <FiClock className="w-5 h-5 text-blue-400" />
+                              <div className="w-10 h-10 rounded-lg bg-surface-muted flex items-center justify-center shrink-0">
+                                <FiClock className="w-5 h-5 text-info" />
                               </div>
 
                               <div className="min-w-0">
-                                <p className="text-xs text-gray-500">
+                                <p className="text-xs text-text-muted">
                                   Time
                                 </p>
 
-                                <p className="text-sm text-gray-200 font-medium">
+                                <p className="text-sm text-text-primary font-medium">
                                   {formatTime(
                                     reservationTime
                                   )}
@@ -745,16 +713,16 @@ export default function ReservationsPage() {
 
                             {/* Guests */}
                             <div className="flex items-center gap-3">
-                              <div className="w-10 h-10 rounded-lg bg-gray-800 flex items-center justify-center shrink-0">
-                                <FiUsers className="w-5 h-5 text-purple-400" />
+                              <div className="w-10 h-10 rounded-lg bg-surface-muted flex items-center justify-center shrink-0">
+                                <FiUsers className="w-5 h-5 text-brand-secondary" />
                               </div>
 
                               <div className="min-w-0">
-                                <p className="text-xs text-gray-500">
+                                <p className="text-xs text-text-muted">
                                   Guests
                                 </p>
 
-                                <p className="text-sm text-gray-200 font-medium">
+                                <p className="text-sm text-text-primary font-medium">
                                   {
                                     reservation.party_size
                                   }{' '}
@@ -770,16 +738,16 @@ export default function ReservationsPage() {
                             {tableNumber !==
                               null && (
                               <div className="flex items-center gap-3">
-                                <div className="w-10 h-10 rounded-lg bg-gray-800 flex items-center justify-center shrink-0">
-                                  <FiGrid className="w-5 h-5 text-orange-400" />
+                                <div className="w-10 h-10 rounded-lg bg-surface-muted flex items-center justify-center shrink-0">
+                                  <FiGrid className="w-5 h-5 text-brand-secondary" />
                                 </div>
 
                                 <div className="min-w-0">
-                                  <p className="text-xs text-gray-500">
+                                  <p className="text-xs text-text-muted">
                                     Table
                                   </p>
 
-                                  <p className="text-sm text-gray-200 font-medium">
+                                  <p className="text-sm text-text-primary font-medium">
                                     Table{' '}
                                     {
                                       tableNumber
@@ -791,16 +759,16 @@ export default function ReservationsPage() {
 
                             {/* Reservation ID */}
                             <div className="flex items-center gap-3">
-                              <div className="w-10 h-10 rounded-lg bg-gray-800 flex items-center justify-center shrink-0">
-                                <FiHash className="w-5 h-5 text-gray-400" />
+                              <div className="w-10 h-10 rounded-lg bg-surface-muted flex items-center justify-center shrink-0">
+                                <FiHash className="w-5 h-5 text-text-secondary" />
                               </div>
 
                               <div className="min-w-0">
-                                <p className="text-xs text-gray-500">
+                                <p className="text-xs text-text-muted">
                                   Reservation
                                 </p>
 
-                                <p className="text-sm text-gray-200 font-medium">
+                                <p className="text-sm text-text-primary font-medium">
                                   #
                                   {
                                     reservation.id
@@ -811,16 +779,16 @@ export default function ReservationsPage() {
 
                             {/* Restaurant ID */}
                             <div className="flex items-center gap-3">
-                              <div className="w-10 h-10 rounded-lg bg-gray-800 flex items-center justify-center shrink-0">
-                                <FiMapPin className="w-5 h-5 text-pink-400" />
+                              <div className="w-10 h-10 rounded-lg bg-surface-muted flex items-center justify-center shrink-0">
+                                <FiMapPin className="w-5 h-5 text-brand-secondary" />
                               </div>
 
                               <div className="min-w-0">
-                                <p className="text-xs text-gray-500">
+                                <p className="text-xs text-text-muted">
                                   Restaurant
                                 </p>
 
-                                <p className="text-sm text-gray-200 font-medium">
+                                <p className="text-sm text-text-primary font-medium">
                                   #
                                   {
                                     reservation.restaurant_id
@@ -839,7 +807,12 @@ export default function ReservationsPage() {
                             'confirmed'
                         ) &&
                           activeTab ===
-                            'upcoming' && (
+                            'upcoming' &&
+                          (reservation.isDemo ? (
+                            <span className="rounded-lg border border-border bg-surface-muted px-3 py-2 text-xs font-medium text-text-muted whitespace-nowrap">
+                              Sample Preview Only
+                            </span>
+                          ) : (
                             <button
                               type="button"
                               onClick={() =>
@@ -851,7 +824,7 @@ export default function ReservationsPage() {
                                 cancellingId ===
                                 reservation.id
                               }
-                              className="flex items-center justify-center gap-2 text-red-400 hover:text-red-300 disabled:opacity-50 disabled:cursor-not-allowed text-sm font-medium px-4 py-2 rounded-lg border border-red-500/20 hover:bg-red-900/20 transition whitespace-nowrap"
+                              className="flex items-center justify-center gap-2 text-error hover:text-error disabled:opacity-50 disabled:cursor-not-allowed text-sm font-medium px-4 py-2 rounded-lg border border-error/20 hover:bg-error-soft/20 transition whitespace-nowrap"
                             >
                               <FiXCircle className="w-4 h-4" />
 
@@ -860,21 +833,21 @@ export default function ReservationsPage() {
                                 ? 'Cancelling...'
                                 : 'Cancel Reservation'}
                             </button>
-                          )}
+                          ))}
                       </div>
                     </div>
 
                     {/* Notes Section */}
                     {(reservation.notes ||
                       reservation.special_requests) && (
-                      <div className="border-t border-gray-800 px-6 py-4 bg-gray-950/40">
+                      <div className="border-t border-border px-6 py-4 bg-page/40">
                         {reservation.notes && (
                           <div className="mb-2">
-                            <span className="text-xs text-gray-500">
+                            <span className="text-xs text-text-muted">
                               Notes
                             </span>
 
-                            <p className="text-sm text-gray-300 mt-1">
+                            <p className="text-sm text-text-secondary mt-1">
                               {
                                 reservation.notes
                               }
@@ -884,11 +857,11 @@ export default function ReservationsPage() {
 
                         {reservation.special_requests && (
                           <div>
-                            <span className="text-xs text-gray-500">
+                            <span className="text-xs text-text-muted">
                               Special requests
                             </span>
 
-                            <p className="text-sm text-gray-300 mt-1">
+                            <p className="text-sm text-text-secondary mt-1">
                               {
                                 reservation.special_requests
                               }

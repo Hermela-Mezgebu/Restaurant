@@ -142,7 +142,7 @@ export default function AdminPage() {
   if (loading) {
     return (
       <div className="flex justify-center items-center min-h-screen">
-        <div className="animate-spin rounded-full h-12 w-12 border-t-2 border-emerald-500" />
+        <div className="animate-spin rounded-full h-12 w-12 border-t-2 border-success" />
       </div>
     );
   }
@@ -152,25 +152,25 @@ export default function AdminPage() {
       label: 'Total Users',
       value: stats.users,
       icon: FiUsers,
-      color: 'from-blue-600 to-blue-800',
+      color: 'from-brand to-surface-muted',
     },
     {
       label: 'Restaurants',
       value: stats.restaurants,
       icon: FiServer,
-      color: 'from-emerald-600 to-emerald-800',
+      color: 'from-brand to-surface-muted',
     },
     {
       label: 'Reservations',
       value: stats.reservations,
       icon: FiCalendar,
-      color: 'from-purple-600 to-purple-800',
+      color: 'from-brand-secondary to-brand',
     },
   ];
 
   return (
     <div className="p-6">
-      <h1 className="text-2xl font-bold text-white mb-8">
+      <h1 className="text-2xl font-bold text-text-primary mb-8">
         Admin Overview
       </h1>
 
@@ -181,7 +181,7 @@ export default function AdminPage() {
             className={`bg-gradient-to-br ${stat.color} rounded-xl p-6 shadow-lg`}
           >
             <div className="flex items-center justify-between mb-2">
-              <p className="text-gray-200 text-sm font-medium">
+              <p className="text-white/90 text-sm font-medium">
                 {stat.label}
               </p>
 
@@ -195,9 +195,9 @@ export default function AdminPage() {
         ))}
       </div>
 
-      <div className="bg-gray-900 rounded-xl border border-gray-800 overflow-hidden mb-8">
-        <div className="p-6 border-b border-gray-800">
-          <h2 className="text-lg font-semibold text-white">
+      <div id="restaurants" className="bg-surface rounded-xl border border-border overflow-hidden mb-8">
+        <div className="p-6 border-b border-border">
+          <h2 className="text-lg font-semibold text-text-primary">
             Restaurants
           </h2>
         </div>
@@ -205,7 +205,7 @@ export default function AdminPage() {
         <div className="overflow-x-auto">
           <table className="w-full">
             <thead>
-              <tr className="text-gray-400 text-sm border-b border-gray-800">
+              <tr className="text-text-secondary text-sm border-b border-border">
                 <th className="text-left py-3 px-6 font-medium">
                   Name
                 </th>
@@ -229,7 +229,7 @@ export default function AdminPage() {
                 <tr>
                   <td
                     colSpan={5}
-                    className="text-center py-8 text-gray-500"
+                    className="text-center py-8 text-text-muted"
                   >
                     No restaurants found
                   </td>
@@ -238,9 +238,9 @@ export default function AdminPage() {
                 restaurants.map((restaurant) => (
                   <tr
                     key={restaurant.id}
-                    className="border-b border-gray-800 text-gray-300 hover:bg-gray-800/50 transition"
+                    className="border-b border-border text-text-secondary hover:bg-surface-muted/50 transition"
                   >
-                    <td className="py-4 px-6 font-medium text-white">
+                    <td className="py-4 px-6 font-medium text-text-primary">
                       {restaurant.name}
                     </td>
 
@@ -256,10 +256,10 @@ export default function AdminPage() {
                       <span
                         className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium ${
                           restaurant.status === 'approved'
-                            ? 'bg-emerald-500/10 text-emerald-400'
+                            ? 'bg-brand-hover/10 text-success'
                             : restaurant.status === 'rejected'
-                              ? 'bg-red-500/10 text-red-400'
-                              : 'bg-yellow-500/10 text-yellow-400'
+                              ? 'bg-error-soft text-error'
+                              : 'bg-warning-soft/10 text-warning'
                         }`}
                       >
                         {restaurant.status === 'approved' && (
@@ -280,7 +280,7 @@ export default function AdminPage() {
                           disabled={
                             actionLoading === restaurant.id
                           }
-                          className="inline-flex items-center gap-1 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs px-3 py-1.5 rounded-lg transition"
+                          className="inline-flex items-center gap-1 bg-brand hover:bg-brand-hover disabled:opacity-50 text-white text-xs px-3 py-1.5 rounded-lg transition"
                         >
                           <FiCheckCircle className="w-3.5 h-3.5" />
 
@@ -298,9 +298,9 @@ export default function AdminPage() {
         </div>
       </div>
 
-      <div className="bg-gray-900 rounded-xl border border-gray-800 overflow-hidden">
-        <div className="p-6 border-b border-gray-800">
-          <h2 className="text-lg font-semibold text-white">
+      <div id="users" className="bg-surface rounded-xl border border-border overflow-hidden">
+        <div className="p-6 border-b border-border">
+          <h2 className="text-lg font-semibold text-text-primary">
             Users
           </h2>
         </div>
@@ -308,7 +308,7 @@ export default function AdminPage() {
         <div className="overflow-x-auto">
           <table className="w-full">
             <thead>
-              <tr className="text-gray-400 text-sm border-b border-gray-800">
+              <tr className="text-text-secondary text-sm border-b border-border">
                 <th className="text-left py-3 px-6 font-medium">
                   Name
                 </th>
@@ -332,7 +332,7 @@ export default function AdminPage() {
                 <tr>
                   <td
                     colSpan={4}
-                    className="text-center py-8 text-gray-500"
+                    className="text-center py-8 text-text-muted"
                   >
                     No users found
                   </td>
@@ -341,9 +341,9 @@ export default function AdminPage() {
                 users.map((user) => (
                   <tr
                     key={user.id}
-                    className="border-b border-gray-800 text-gray-300 hover:bg-gray-800/50 transition"
+                    className="border-b border-border text-text-secondary hover:bg-surface-muted/50 transition"
                   >
-                    <td className="py-4 px-6 font-medium text-white">
+                    <td className="py-4 px-6 font-medium text-text-primary">
                       {user.name}
                     </td>
 
@@ -355,10 +355,10 @@ export default function AdminPage() {
                       <span
                         className={`px-2.5 py-0.5 rounded-full text-xs font-medium capitalize ${
                           user.role === 'admin'
-                            ? 'bg-purple-500/10 text-purple-400'
+                            ? 'bg-info/10 text-brand-secondary'
                             : user.role === 'staff'
-                              ? 'bg-blue-500/10 text-blue-400'
-                              : 'bg-gray-500/10 text-gray-400'
+                              ? 'bg-info/10 text-info'
+                              : 'bg-surface-muted/10 text-text-secondary'
                         }`}
                       >
                         {user.role}

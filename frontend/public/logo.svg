@@ -1,0 +1,12 @@
+<svg width="64" height="64" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="DINEET Logo">
+  <rect width="64" height="64" rx="16" fill="#01261F" />
+  <rect x="3" y="3" width="58" height="58" rx="13" stroke="#FFE088" stroke-opacity="0.28" stroke-width="1.5" />
+  <!-- Cloche / Mesob dome -->
+  <path d="M16 40C16 30.6112 23.1634 23 32 23C40.8366 23 48 30.6112 48 40H16Z" stroke="#FFE088" stroke-width="2.5" stroke-linejoin="round" />
+  <!-- Top finial -->
+  <circle cx="32" cy="19" r="3" fill="#FFE088" />
+  <!-- Table / Serving base -->
+  <path d="M13 44.5H51" stroke="#FCFAF8" stroke-width="2.5" stroke-linecap="round" />
+  <!-- Pedestal accent -->
+  <path d="M25 49H39" stroke="#D29A72" stroke-width="2.5" stroke-linecap="round" />
+</svg>

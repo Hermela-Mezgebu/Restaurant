@@ -4,6 +4,9 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { register } from '@/lib/auth';
+import Logo from '@/components/branding/Logo';
+import BrandName from '@/components/branding/BrandName';
+import { siteConfig } from '@/config/site';
 import { FiUser, FiMail, FiLock, FiEye, FiEyeOff } from 'react-icons/fi';
 
 export default function RegisterPage() {
@@ -34,63 +37,77 @@ export default function RegisterPage() {
     try {
       await register(name, email, password, role);
       router.push('/login?registered=true');
-    } catch (err: any) {
-      setError(err.response?.data?.message || 'Registration failed');
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Registration failed');
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gray-950 px-4 py-12">
+    <div className="flex items-center justify-center bg-page px-4 py-12 sm:py-16">
       <div className="w-full max-w-md">
-        <div className="bg-gray-900 rounded-2xl p-8 shadow-xl border border-gray-800">
-          <div className="text-center mb-8">
-            <h1 className="text-2xl font-bold text-white">Create Account</h1>
-            <p className="text-gray-400 mt-1">Join ReserveEase today</p>
+        <div className="rounded-2xl border border-border bg-surface p-8 shadow-xl">
+          <div className="mb-8 text-center">
+            <div className="mb-4 inline-flex items-center gap-2.5">
+              <Logo size="md" />
+              <BrandName size="md" />
+            </div>
+            <h1 className="font-serif text-2xl font-bold text-text-primary">
+              Create Account
+            </h1>
+            <p className="mt-1 text-sm text-text-secondary">
+              Join {siteConfig.name} today
+            </p>
           </div>
 
           {error && (
-            <div className="bg-red-900/30 border border-red-700 text-red-300 px-4 py-3 rounded-lg mb-6 text-sm">
+            <div className="mb-6 rounded-lg border border-error bg-error-soft/30 px-4 py-3 text-sm text-error">
               {error}
             </div>
           )}
 
           <form onSubmit={handleSubmit} className="space-y-5">
             <div>
-              <label className="block text-sm text-gray-400 mb-1.5">Full Name</label>
+              <label className="mb-1.5 block text-sm text-text-secondary">
+                Full Name
+              </label>
               <div className="relative">
-                <FiUser className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500" />
+                <FiUser className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted" />
                 <input
                   type="text"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   required
                   placeholder="John Doe"
-                  className="w-full bg-gray-800 border border-gray-700 rounded-lg pl-10 pr-3 py-2.5 text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  className="w-full rounded-lg border border-border bg-surface-muted py-2.5 pl-10 pr-3 text-text-primary placeholder-text-muted focus:outline-none focus:ring-2 focus:ring-brand"
                 />
               </div>
             </div>
 
             <div>
-              <label className="block text-sm text-gray-400 mb-1.5">Email</label>
+              <label className="mb-1.5 block text-sm text-text-secondary">
+                Email
+              </label>
               <div className="relative">
-                <FiMail className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500" />
+                <FiMail className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted" />
                 <input
                   type="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   required
                   placeholder="you@example.com"
-                  className="w-full bg-gray-800 border border-gray-700 rounded-lg pl-10 pr-3 py-2.5 text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  className="w-full rounded-lg border border-border bg-surface-muted py-2.5 pl-10 pr-3 text-text-primary placeholder-text-muted focus:outline-none focus:ring-2 focus:ring-brand"
                 />
               </div>
             </div>
 
             <div>
-              <label className="block text-sm text-gray-400 mb-1.5">Password</label>
+              <label className="mb-1.5 block text-sm text-text-secondary">
+                Password
+              </label>
               <div className="relative">
-                <FiLock className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500" />
+                <FiLock className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted" />
                 <input
                   type={showPassword ? 'text' : 'password'}
                   value={password}
@@ -98,22 +115,29 @@ export default function RegisterPage() {
                   required
                   minLength={8}
                   placeholder="••••••••"
-                  className="w-full bg-gray-800 border border-gray-700 rounded-lg pl-10 pr-10 py-2.5 text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  className="w-full rounded-lg border border-border bg-surface-muted py-2.5 pl-10 pr-10 text-text-primary placeholder-text-muted focus:outline-none focus:ring-2 focus:ring-brand"
                 />
                 <button
                   type="button"
                   onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-300"
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-text-muted hover:text-text-secondary"
                 >
-                  {showPassword ? <FiEyeOff className="w-4 h-4" /> : <FiEye className="w-4 h-4" />}
+                  {showPassword ? (
+                    <FiEyeOff className="h-4 w-4" />
+                  ) : (
+                    <FiEye className="h-4 w-4" />
+                  )}
                 </button>
               </div>
             </div>
 
             <div>
-              <label className="block text-sm text-gray-400 mb-1.5">Confirm Password</label>
+              <label className="mb-1.5 block text-sm text-text-secondary">
+                Confirm Password
+              </label>
               <div className="relative">
-                <FiLock className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500" />
+                <FiLock className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted" />
                 <input
                   type={showPassword ? 'text' : 'password'}
                   value={confirmPassword}
@@ -121,21 +145,23 @@ export default function RegisterPage() {
                   required
                   minLength={8}
                   placeholder="••••••••"
-                  className="w-full bg-gray-800 border border-gray-700 rounded-lg pl-10 pr-3 py-2.5 text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  className="w-full rounded-lg border border-border bg-surface-muted py-2.5 pl-10 pr-3 text-text-primary placeholder-text-muted focus:outline-none focus:ring-2 focus:ring-brand"
                 />
               </div>
             </div>
 
             <div>
-              <label className="block text-sm text-gray-400 mb-1.5">I am a...</label>
+              <label className="mb-1.5 block text-sm text-text-secondary">
+                I am a...
+              </label>
               <div className="grid grid-cols-2 gap-3">
                 <button
                   type="button"
                   onClick={() => setRole('diner')}
-                  className={`py-2.5 px-4 rounded-lg border text-sm font-medium transition ${
+                  className={`rounded-lg border px-4 py-2.5 text-sm font-medium transition ${
                     role === 'diner'
-                      ? 'bg-emerald-600 border-emerald-500 text-white'
-                      : 'bg-gray-800 border-gray-700 text-gray-400 hover:border-gray-600'
+                      ? 'border-brand bg-brand text-white'
+                      : 'border-border bg-surface-muted text-text-primary hover:border-brand-secondary'
                   }`}
                 >
                   Diner
@@ -143,10 +169,10 @@ export default function RegisterPage() {
                 <button
                   type="button"
                   onClick={() => setRole('staff')}
-                  className={`py-2.5 px-4 rounded-lg border text-sm font-medium transition ${
+                  className={`rounded-lg border px-4 py-2.5 text-sm font-medium transition ${
                     role === 'staff'
-                      ? 'bg-emerald-600 border-emerald-500 text-white'
-                      : 'bg-gray-800 border-gray-700 text-gray-400 hover:border-gray-600'
+                      ? 'border-brand bg-brand text-white'
+                      : 'border-border bg-surface-muted text-text-primary hover:border-brand-secondary'
                   }`}
                 >
                   Restaurant Staff
@@ -157,15 +183,18 @@ export default function RegisterPage() {
             <button
               type="submit"
               disabled={loading}
-              className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-semibold py-2.5 rounded-lg transition disabled:opacity-50 disabled:cursor-not-allowed"
+              className="w-full rounded-lg bg-brand py-2.5 font-semibold text-white transition hover:bg-brand-hover disabled:cursor-not-allowed disabled:opacity-50"
             >
               {loading ? 'Creating Account...' : 'Create Account'}
             </button>
           </form>
 
-          <p className="text-gray-400 text-center mt-6 text-sm">
+          <p className="mt-6 text-center text-sm text-text-secondary">
             Already have an account?{' '}
-            <Link href="/login" className="text-emerald-400 hover:text-emerald-300 font-medium">
+            <Link
+              href="/login"
+              className="font-medium text-brand-secondary hover:underline"
+            >
               Sign in
             </Link>
           </p>

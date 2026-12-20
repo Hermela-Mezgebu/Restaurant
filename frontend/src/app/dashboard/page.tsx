@@ -34,15 +34,15 @@ interface StaffUser {
 
 const statusColors: Record<string, string> = {
   pending:
-    'bg-yellow-500/10 text-yellow-400 border-yellow-500/30',
+    'bg-warning-soft/10 text-warning border-warning/30',
   confirmed:
-    'bg-blue-500/10 text-blue-400 border-blue-500/30',
+    'bg-info/10 text-info border-info/30',
   seated:
-    'bg-emerald-500/10 text-emerald-400 border-emerald-500/30',
+    'bg-brand-hover/10 text-success border-success/30',
   completed:
-    'bg-gray-500/10 text-gray-400 border-gray-500/30',
+    'bg-surface-muted/10 text-text-secondary border-border/30',
   cancelled:
-    'bg-red-500/10 text-red-400 border-red-500/30',
+    'bg-error-soft text-error border-error/30',
 };
 
 export default function DashboardPage() {
@@ -214,12 +214,12 @@ export default function DashboardPage() {
     <div className="p-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between mb-8">
         <div>
-          <h1 className="text-2xl font-bold text-white">
+          <h1 className="text-2xl font-bold text-text-primary">
             Dashboard
           </h1>
 
           {restaurantId && (
-            <p className="text-gray-500 text-sm mt-1">
+            <p className="text-text-muted text-sm mt-1">
               Restaurant #{restaurantId}
             </p>
           )}
@@ -236,8 +236,8 @@ export default function DashboardPage() {
               }
               className={`px-4 py-1.5 rounded-lg text-sm font-medium capitalize transition ${
                 dateFilter === filter
-                  ? 'bg-emerald-600 text-white'
-                  : 'bg-gray-800 text-gray-400 hover:text-white hover:bg-gray-700'
+                  ? 'bg-brand text-white'
+                  : 'bg-surface-muted text-text-secondary hover:text-text-primary hover:bg-surface-subtle'
               }`}
             >
               {filter}
@@ -247,56 +247,56 @@ export default function DashboardPage() {
       </div>
 
       {error && (
-        <div className="mb-6 bg-red-900/30 border border-red-700 text-red-300 px-4 py-3 rounded-lg">
+        <div className="mb-6 bg-error-soft/30 border border-error text-error px-4 py-3 rounded-lg">
           {error}
         </div>
       )}
 
       <div className="grid sm:grid-cols-3 gap-4 mb-8">
-        <div className="bg-yellow-600/10 border border-yellow-600/20 rounded-xl p-4">
-          <p className="text-yellow-400 text-sm font-medium">
+        <div className="bg-warning/10 border border-warning/20 rounded-xl p-4">
+          <p className="text-warning text-sm font-medium">
             Pending
           </p>
 
-          <p className="text-2xl font-bold text-white mt-1">
+          <p className="text-2xl font-bold text-text-primary mt-1">
             {pendingCount}
           </p>
         </div>
 
-        <div className="bg-blue-600/10 border border-blue-600/20 rounded-xl p-4">
-          <p className="text-blue-400 text-sm font-medium">
+        <div className="bg-brand/10 border border-info/20 rounded-xl p-4">
+          <p className="text-info text-sm font-medium">
             Confirmed
           </p>
 
-          <p className="text-2xl font-bold text-white mt-1">
+          <p className="text-2xl font-bold text-text-primary mt-1">
             {confirmedCount}
           </p>
         </div>
 
-        <div className="bg-emerald-600/10 border border-emerald-600/20 rounded-xl p-4">
-          <p className="text-emerald-400 text-sm font-medium">
+        <div className="bg-brand/10 border border-brand/20 rounded-xl p-4">
+          <p className="text-success text-sm font-medium">
             Seated
           </p>
 
-          <p className="text-2xl font-bold text-white mt-1">
+          <p className="text-2xl font-bold text-text-primary mt-1">
             {seatedCount}
           </p>
         </div>
       </div>
 
       <div className="grid lg:grid-cols-2 gap-8">
-        <div>
-          <h2 className="text-xl font-semibold text-white mb-4">
+        <div id="reservations">
+          <h2 className="text-xl font-semibold text-text-primary mb-4">
             Reservations
           </h2>
 
           {loading ? (
             <div className="flex justify-center py-12">
-              <div className="animate-spin rounded-full h-8 w-8 border-t-2 border-emerald-500" />
+              <div className="animate-spin rounded-full h-8 w-8 border-t-2 border-success" />
             </div>
           ) : reservations.length === 0 ? (
-            <div className="text-center py-12 bg-gray-900 rounded-xl border border-gray-800">
-              <p className="text-gray-400">
+            <div className="text-center py-12 bg-surface rounded-xl border border-border">
+              <p className="text-text-secondary">
                 No reservations for this period
               </p>
             </div>
@@ -306,16 +306,16 @@ export default function DashboardPage() {
                 (reservation) => (
                   <div
                     key={reservation.id}
-                    className="bg-gray-900 rounded-xl p-4 border border-gray-800 hover:border-gray-700 transition"
+                    className="bg-surface rounded-xl p-4 border border-border hover:border-border transition"
                   >
                     <div className="flex items-start justify-between gap-4 mb-2">
                       <div className="min-w-0">
-                        <h3 className="text-white font-medium truncate">
+                        <h3 className="text-text-primary font-medium truncate">
                           {reservation.customer_name ||
                             'Guest'}
                         </h3>
 
-                        <p className="text-gray-400 text-sm mt-0.5">
+                        <p className="text-text-secondary text-sm mt-0.5">
                           <span className="inline-flex items-center gap-1">
                             <FiCalendar className="w-3.5 h-3.5" />
                             {reservation.date
@@ -386,13 +386,13 @@ export default function DashboardPage() {
                     </div>
 
                     {reservation.notes && (
-                      <p className="text-gray-500 text-xs mb-3 bg-gray-800/50 rounded px-2 py-1">
+                      <p className="text-text-muted text-xs mb-3 bg-surface-muted/50 rounded px-2 py-1">
                         Note:{' '}
                         {reservation.notes}
                       </p>
                     )}
 
-                    <div className="flex flex-wrap gap-2 mt-3 pt-3 border-t border-gray-800">
+                    <div className="flex flex-wrap gap-2 mt-3 pt-3 border-t border-border">
                       {reservation.status ===
                         'pending' && (
                         <>
@@ -403,7 +403,7 @@ export default function DashboardPage() {
                                 'confirmed'
                               )
                             }
-                            className="inline-flex items-center gap-1 bg-blue-600 hover:bg-blue-700 text-white text-xs px-3 py-1.5 rounded-lg transition"
+                            className="inline-flex items-center gap-1 bg-brand hover:bg-brand-hover text-white text-xs px-3 py-1.5 rounded-lg transition"
                           >
                             <FiCheckCircle className="w-3.5 h-3.5" />
                             Confirm
@@ -416,7 +416,7 @@ export default function DashboardPage() {
                                 'cancelled'
                               )
                             }
-                            className="inline-flex items-center gap-1 bg-red-600 hover:bg-red-700 text-white text-xs px-3 py-1.5 rounded-lg transition"
+                            className="inline-flex items-center gap-1 bg-error hover:bg-error text-white text-xs px-3 py-1.5 rounded-lg transition"
                           >
                             <FiXCircle className="w-3.5 h-3.5" />
                             Decline
@@ -433,7 +433,7 @@ export default function DashboardPage() {
                               'seated'
                             )
                           }
-                          className="inline-flex items-center gap-1 bg-emerald-600 hover:bg-emerald-700 text-white text-xs px-3 py-1.5 rounded-lg transition"
+                          className="inline-flex items-center gap-1 bg-brand hover:bg-brand-hover text-white text-xs px-3 py-1.5 rounded-lg transition"
                         >
                           <FiCheckCircle className="w-3.5 h-3.5" />
                           Check In
@@ -449,7 +449,7 @@ export default function DashboardPage() {
                               'completed'
                             )
                           }
-                          className="inline-flex items-center gap-1 bg-gray-600 hover:bg-gray-700 text-white text-xs px-3 py-1.5 rounded-lg transition"
+                          className="inline-flex items-center gap-1 bg-surface-subtle hover:bg-border-subtle text-text-primary text-xs px-3 py-1.5 rounded-lg transition"
                         >
                           Complete
                         </button>
@@ -462,18 +462,18 @@ export default function DashboardPage() {
           )}
         </div>
 
-        <div>
-          <h2 className="text-xl font-semibold text-white mb-4">
+        <div id="tables">
+          <h2 className="text-xl font-semibold text-text-primary mb-4">
             Table Layout
           </h2>
 
-          <div className="bg-gray-900 rounded-xl p-4 border border-gray-800">
+          <div className="bg-surface rounded-xl p-4 border border-border">
             {restaurantId ? (
               <TableMap
                 restaurantId={restaurantId}
               />
             ) : (
-              <div className="text-center py-12 text-gray-500">
+              <div className="text-center py-12 text-text-muted">
                 No restaurant assigned
               </div>
             )}

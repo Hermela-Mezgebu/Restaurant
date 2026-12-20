@@ -39,6 +39,10 @@ export const login = async (
   localStorage.setItem('token', token);
   localStorage.setItem('user', JSON.stringify(user));
 
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event('dineet-auth-change'));
+  }
+
   return user;
 };
 
@@ -76,6 +80,10 @@ export const logout = async () => {
   } finally {
     localStorage.removeItem('token');
     localStorage.removeItem('user');
+
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('dineet-auth-change'));
+    }
   }
 };
 

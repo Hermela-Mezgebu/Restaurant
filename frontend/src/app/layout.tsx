@@ -1,17 +1,25 @@
-import type { Metadata } from "next";
-import { Inter } from "next/font/google";
-import "./globals.css";
-import Navbar from "@/components/Navbar";
-import Footer from "@/components/Footer";
+import type { Metadata } from 'next';
+import { Inter, Playfair_Display } from 'next/font/google';
+import './globals.css';
+import MainLayout from '@/components/layout/MainLayout';
+import { siteConfig } from '@/config/site';
 
 const inter = Inter({
-  subsets: ["latin"],
+  subsets: ['latin'],
+  variable: '--font-inter',
+});
+
+const playfair = Playfair_Display({
+  subsets: ['latin'],
+  variable: '--font-playfair',
 });
 
 export const metadata: Metadata = {
-  title: "ReserveEase - Find Your Perfect Table",
-  description:
-    "Discover and book the best restaurants in town. Reserve your table instantly with ReserveEase.",
+  title: {
+    default: siteConfig.title,
+    template: `%s | ${siteConfig.name}`,
+  },
+  description: siteConfig.description,
 };
 
 export default function RootLayout({
@@ -20,11 +28,12 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className={`${inter.className} h-full antialiased`}>
-      <body className="min-h-full flex flex-col bg-gray-950 text-gray-100">
-        <Navbar />
-        <main className="flex-1">{children}</main>
-      
+    <html
+      lang="en"
+      className={`${inter.variable} ${playfair.variable} h-full antialiased`}
+    >
+      <body className="min-h-full bg-page font-sans text-text-primary">
+        <MainLayout>{children}</MainLayout>
       </body>
     </html>
   );

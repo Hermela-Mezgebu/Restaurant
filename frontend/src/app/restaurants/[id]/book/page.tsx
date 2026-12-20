@@ -2,8 +2,15 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
-import { apiFetch } from '@/lib/api';
+import { apiFetch, isBackendUnavailableError } from '@/lib/api';
 import { getToken, getUser } from '@/lib/auth';
+import DemoModeBanner from '@/components/common/DemoModeBanner';
+import MaterialIcon from '@/components/common/MaterialIcon';
+import {
+  fetchRestaurantAvailability,
+  fetchRestaurantById,
+  fetchRestaurantTables,
+} from '@/lib/restaurantService';
 
 interface Restaurant {
   id: number;
@@ -233,6 +240,8 @@ export default function BookTablePage() {
 
   const [bookingError, setBookingError] = useState('');
 
+  const [isDemoMode, setIsDemoMode] = useState(false);
+
   const [date, setDate] = useState(
     searchParams.get('date') || today
   );
@@ -268,30 +277,21 @@ export default function BookTablePage() {
     setError('');
 
     try {
-      const [restaurantResponse, tablesResponse] =
-        await Promise.all([
-          apiFetch<RestaurantResponse>(
-            `/restaurants/${restaurantId}`
-          ),
+      const restaurantResult = await fetchRestaurantById(restaurantId);
 
-          apiFetch<TablesResponse>(
-            `/restaurants/${restaurantId}/tables`
-          ),
-        ]);
+      if (!restaurantResult.restaurant) {
+        throw new Error('Unable to load restaurant information.');
+      }
 
-      setRestaurant(restaurantResponse.data);
+      const tablesResult = await fetchRestaurantTables(restaurantId, {
+        forceDemo: restaurantResult.isDemo,
+      });
 
-      const restaurantTables =
-        tablesResponse.data ||
-        tablesResponse.tables ||
-        [];
-
-      setTables(restaurantTables);
+      setRestaurant(restaurantResult.restaurant as Restaurant);
+      setTables(tablesResult.tables as RestaurantTable[]);
+      setIsDemoMode(restaurantResult.isDemo || tablesResult.isDemo);
     } catch (err) {
-      console.error(
-        'Failed to load restaurant:',
-        err
-      );
+      console.warn('Failed to load restaurant:', err);
 
       setError(
         err instanceof Error
@@ -314,6 +314,8 @@ export default function BookTablePage() {
   const loadAvailability = useCallback(async () => {
     if (
       !restaurantId ||
+      loading ||
+      !restaurant ||
       !date ||
       !time ||
       !partySize
@@ -325,40 +327,21 @@ export default function BookTablePage() {
     setBookingError('');
 
     try {
-      const query = new URLSearchParams({
-        date,
-        time,
-        party_size: String(partySize),
-      });
+      const availabilityResult = await fetchRestaurantAvailability(
+        restaurantId,
+        {
+          date,
+          time,
+          party_size: partySize,
+          forceDemo: isDemoMode,
+        }
+      );
 
-      const response =
-        await apiFetch<AvailabilityResponse>(
-          `/restaurants/${restaurantId}/availability?${query.toString()}`
-        );
+      if (availabilityResult.isDemo) {
+        setIsDemoMode(true);
+      }
 
-      /*
-       * Laravel may return:
-       *
-       * {
-       *   success: true,
-       *   data: {
-       *     available_tables: [...]
-       *   }
-       * }
-       *
-       * or:
-       *
-       * {
-       *   available_tables: [...]
-       * }
-       */
-      const data =
-        response.data || response;
-
-      const availableTables =
-        data?.available_tables ||
-        data?.tables ||
-        [];
+      const availableTables = availabilityResult.availableTables;
 
       const ids = availableTables
         .map((table) => Number(table.id))
@@ -396,6 +379,9 @@ export default function BookTablePage() {
     }
   }, [
     restaurantId,
+    loading,
+    restaurant,
+    isDemoMode,
     date,
     time,
     partySize,
@@ -582,6 +568,13 @@ export default function BookTablePage() {
   const continueReservation = async () => {
     setBookingError('');
 
+    if (isDemoMode) {
+      setBookingError(
+        'Demo Mode: Reservations cannot be saved to the database while the backend server is offline. Please start the Laravel backend and retry.'
+      );
+      return;
+    }
+
     if (!selectedTable) {
       setBookingError(
         'Please select an available table before continuing.'
@@ -675,9 +668,11 @@ export default function BookTablePage() {
       );
 
       setBookingError(
-        err instanceof Error
-          ? err.message
-          : 'Unable to create your reservation.'
+        isBackendUnavailableError(err)
+          ? 'Backend server is currently unreachable. Your reservation was not saved.'
+          : err instanceof Error
+            ? err.message
+            : 'Unable to create your reservation.'
       );
 
       /*
@@ -706,19 +701,19 @@ export default function BookTablePage() {
 
   if (loading) {
     return (
-      <main className="min-h-screen bg-[#fcf9f8] pt-20">
+      <div className="bg-[var(--page-background)] py-12">
         <div className="max-w-7xl mx-auto px-5 lg:px-16 py-12">
           <div className="animate-pulse space-y-8">
-            <div className="h-12 bg-gray-200 rounded-xl w-2/3" />
+            <div className="h-12 bg-border-subtle rounded-xl w-2/3" />
 
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
-              <div className="lg:col-span-8 h-[520px] bg-gray-200 rounded-xl" />
+              <div className="lg:col-span-8 h-[520px] bg-border-subtle rounded-xl" />
 
-              <div className="lg:col-span-4 h-[520px] bg-gray-200 rounded-xl" />
+              <div className="lg:col-span-4 h-[520px] bg-border-subtle rounded-xl" />
             </div>
           </div>
         </div>
-      </main>
+      </div>
     );
   }
 
@@ -728,19 +723,17 @@ export default function BookTablePage() {
 
   if (error || !restaurant) {
     return (
-      <main className="min-h-screen bg-[#fcf9f8] pt-20">
-        <div className="max-w-3xl mx-auto px-5 py-20 text-center">
-          <div className="w-16 h-16 mx-auto rounded-full bg-[#f0edec] flex items-center justify-center mb-5">
-            <span className="material-symbols-outlined text-2xl text-[#01261f]">
-              restaurant
-            </span>
+      <div className="bg-[var(--page-background)] py-16">
+        <div className="max-w-3xl mx-auto px-5 py-12 text-center">
+          <div className="w-16 h-16 mx-auto rounded-full bg-[var(--surface-subtle)] flex items-center justify-center mb-5">
+            <MaterialIcon name="restaurant" className="h-7 w-7 text-[var(--brand-primary)]" />
           </div>
 
-          <h1 className="font-serif text-3xl font-semibold text-[#01261f]">
+          <h1 className="font-serif text-3xl font-semibold text-[var(--brand-primary)]">
             Unable to load restaurant
           </h1>
 
-          <p className="mt-3 text-gray-600">
+          <p className="mt-3 text-text-muted">
             {error ||
               'The restaurant could not be found.'}
           </p>
@@ -748,12 +741,12 @@ export default function BookTablePage() {
           <button
             type="button"
             onClick={() => router.back()}
-            className="mt-8 px-6 py-3 rounded-lg bg-[#01261f] text-white font-semibold"
+            className="mt-8 px-6 py-3 rounded-lg bg-[var(--brand-primary)] text-white font-semibold"
           >
             Go Back
           </button>
         </div>
-      </main>
+      </div>
     );
   }
 
@@ -762,135 +755,51 @@ export default function BookTablePage() {
   /* ---------------------------------------------------------------------- */
 
   return (
-    <div className="min-h-screen bg-[#fcf9f8] text-[#1c1b1b]">
-
-      {/* ================================================================== */}
-      {/* HEADER                                                             */}
-      {/* ================================================================== */}
-
-      <header className="fixed top-0 left-0 right-0 z-50 bg-[#fcf9f8]/90 backdrop-blur-xl shadow-[0_1px_8px_rgba(0,0,0,0.04)]">
-        <div className="h-20 px-5 lg:px-16 flex items-center justify-between">
-
-          <div className="flex items-center gap-6">
-
-            <button
-              type="button"
-              onClick={() => router.push('/')}
-              className="flex items-center gap-3 group"
-            >
-              <div className="h-8 w-8 rounded-md bg-[#1a3c34] flex items-center justify-center">
-                <span className="material-symbols-outlined text-white text-[20px]">
-                  restaurant
-                </span>
-              </div>
-
-              <span className="font-serif text-2xl font-semibold tracking-tight text-[#01261f]">
-                DINEET
-              </span>
-            </button>
-
-            <div className="hidden xl:flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#f6f3f2] text-[#414846]">
-              <span className="material-symbols-outlined text-[18px] text-[#934a2d]">
-                location_on
-              </span>
-
-              <span className="text-xs font-semibold tracking-wide">
-                Addis Ababa
-              </span>
-            </div>
-
-          </div>
-
-          <nav className="hidden md:flex items-center gap-2 lg:gap-4">
-
-            <button
-              type="button"
-              onClick={() =>
-                router.push('/restaurants')
-              }
-              className="px-3 py-2 text-sm font-semibold text-[#414846] hover:text-[#1c1b1b]"
-            >
-              Explore
-            </button>
-
-            <button
-              type="button"
-              onClick={() =>
-                router.push('/reservations')
-              }
-              className="px-4 py-2 rounded-full bg-[#1a3c34] text-white text-sm font-semibold"
-            >
-              Reservations
-            </button>
-
-            <button
-              type="button"
-              className="px-3 py-2 text-sm font-semibold text-[#414846] hover:text-[#1c1b1b]"
-            >
-              Experiences
-            </button>
-
-            <button
-              type="button"
-              className="px-3 py-2 text-sm font-semibold text-[#414846] hover:text-[#1c1b1b]"
-            >
-              About
-            </button>
-
-          </nav>
-
-          <button
-            type="button"
-            onClick={() =>
-              router.push('/profile')
-            }
-            className="w-8 h-8 rounded-full bg-[#01261f] flex items-center justify-center"
-          >
-            <span className="material-symbols-outlined text-white text-[18px]">
-              person
-            </span>
-          </button>
-
+    <div className="bg-[var(--page-background)] text-[var(--text-primary)]">
+      {isDemoMode && (
+        <div className="max-w-7xl mx-auto px-5 lg:px-16 pt-6">
+          <DemoModeBanner
+            message={`Demo Mode: Showing sample tables for ${restaurant.name}. Live booking requires the Laravel backend.`}
+            onRetry={loadRestaurant}
+          />
         </div>
-      </header>
+      )}
 
       {/* ================================================================== */}
       {/* MAIN                                                               */}
       {/* ================================================================== */}
 
-      <main className="w-full pt-20 min-h-screen">
+      <div className="w-full pb-16">
 
         {/* ---------------------------------------------------------------- */}
         {/* RESERVATION SUMMARY BAR                                          */}
         {/* ---------------------------------------------------------------- */}
 
-        <div className="w-full bg-white shadow-sm py-4 px-5 lg:px-16">
+        <div className="w-full bg-surface border-b border-border shadow-sm py-4 px-5 lg:px-16">
 
           <div className="max-w-7xl mx-auto flex flex-col md:flex-row items-center justify-between gap-4">
 
             <div className="flex items-center gap-3">
 
-              <span className="w-2.5 h-2.5 rounded-full bg-[#934a2d]" />
+              <span className="w-2.5 h-2.5 rounded-full bg-[var(--brand-secondary)]" />
 
-              <span className="font-serif text-xl font-semibold text-[#01261f]">
+              <span className="font-serif text-xl font-semibold text-text-primary">
                 {restaurant.name}
               </span>
 
-              <span className="hidden sm:inline text-sm text-[#414846]">
+              <span className="hidden sm:inline text-sm text-[var(--text-secondary)]">
                 {restaurantLocation}
               </span>
 
             </div>
 
-            <div className="flex flex-wrap items-center justify-center gap-2 sm:gap-4 bg-[#f6f3f2] px-4 py-2 rounded-full">
+            <div className="flex flex-wrap items-center justify-center gap-2 sm:gap-4 bg-[var(--surface-muted)] px-4 py-2 rounded-full">
 
               {/* DATE */}
 
               <label className="flex items-center gap-1.5 text-sm font-semibold">
 
-                <span className="material-symbols-outlined text-[16px] text-[#934a2d]">
-                  calendar_today
-                </span>
+                <MaterialIcon name="calendar_today" className="h-4 w-4 text-[16px] text-[var(--brand-secondary)]" />
 
                 <input
                   type="date"
@@ -905,7 +814,7 @@ export default function BookTablePage() {
 
               </label>
 
-              <span className="text-[#c1c8c4]">
+              <span className="text-[var(--border)]">
                 •
               </span>
 
@@ -913,9 +822,7 @@ export default function BookTablePage() {
 
               <label className="flex items-center gap-1.5 text-sm font-semibold">
 
-                <span className="material-symbols-outlined text-[16px] text-[#934a2d]">
-                  schedule
-                </span>
+                <MaterialIcon name="schedule" className="h-4 w-4 text-[16px] text-[var(--brand-secondary)]" />
 
                 <input
                   type="time"
@@ -929,7 +836,7 @@ export default function BookTablePage() {
 
               </label>
 
-              <span className="text-[#c1c8c4]">
+              <span className="text-[var(--border)]">
                 •
               </span>
 
@@ -937,9 +844,7 @@ export default function BookTablePage() {
 
               <label className="flex items-center gap-1.5 text-sm font-semibold">
 
-                <span className="material-symbols-outlined text-[16px] text-[#934a2d]">
-                  group
-                </span>
+                <MaterialIcon name="group" className="h-4 w-4 text-[16px] text-[var(--brand-secondary)]" />
 
                 <select
                   value={partySize}
@@ -986,7 +891,7 @@ export default function BookTablePage() {
 
             <div className="relative max-w-4xl mx-auto">
 
-              <div className="absolute top-5 left-0 w-full h-[2px] bg-[#f0edec]" />
+              <div className="absolute top-5 left-0 w-full h-[2px] bg-[var(--surface-subtle)]" />
 
               <div className="relative z-10 flex items-start justify-between">
 
@@ -1004,10 +909,10 @@ export default function BookTablePage() {
                     >
 
                       <div
-                        className={`w-9 h-9 rounded-full flex items-center justify-center text-sm font-bold ring-4 ring-[#fcf9f8] ${
+                        className={`w-9 h-9 rounded-full flex items-center justify-center text-sm font-bold ring-4 ring-[var(--page-background)] ${
                           active
-                            ? 'bg-[#01261f] text-white shadow-md'
-                            : 'bg-[#ebe7e7] text-[#414846]'
+                            ? 'bg-[var(--brand-primary)] text-white shadow-md'
+                            : 'bg-[var(--surface-subtle)] text-[var(--text-secondary)]'
                         }`}
                       >
                         {number}
@@ -1016,8 +921,8 @@ export default function BookTablePage() {
                       <span
                         className={`text-xs sm:text-sm font-semibold ${
                           active
-                            ? 'text-[#01261f]'
-                            : 'text-[#414846]'
+                            ? 'text-text-primary'
+                            : 'text-[var(--text-secondary)]'
                         } ${
                           number !== '1'
                             ? 'hidden sm:inline'
@@ -1055,35 +960,35 @@ export default function BookTablePage() {
 
                 <div>
 
-                  <span className="text-xs text-[#934a2d] uppercase tracking-[0.18em] font-semibold block mb-1">
+                  <span className="text-xs text-[var(--brand-secondary)] uppercase tracking-[0.18em] font-semibold block mb-1">
                     Step 01 • Curated Placement
                   </span>
 
-                  <h1 className="font-serif text-3xl text-[#01261f] font-semibold">
+                  <h1 className="font-serif text-3xl text-text-primary font-semibold">
                     Choose Your Seating Atmosphere
                   </h1>
 
                 </div>
 
-                <div className="flex items-center gap-4 bg-[#f6f3f2] px-4 py-2 rounded-full">
+                <div className="flex items-center gap-4 bg-[var(--surface-muted)] px-4 py-2 rounded-full">
 
                   <div className="flex items-center gap-1.5">
-                    <span className="w-2.5 h-2.5 rounded-full bg-[#01261f]" />
-                    <span className="text-xs text-[#414846]">
+                    <span className="w-2.5 h-2.5 rounded-full bg-[var(--brand-primary)]" />
+                    <span className="text-xs text-[var(--text-secondary)]">
                       Available
                     </span>
                   </div>
 
                   <div className="flex items-center gap-1.5">
-                    <span className="w-2.5 h-2.5 rounded-full bg-[#934a2d]" />
-                    <span className="text-xs text-[#414846]">
+                    <span className="w-2.5 h-2.5 rounded-full bg-[var(--brand-secondary)]" />
+                    <span className="text-xs text-[var(--text-secondary)]">
                       Reserved
                     </span>
                   </div>
 
                   <div className="hidden sm:flex items-center gap-1.5">
-                    <span className="w-2.5 h-2.5 rounded-full bg-[#dcd9d9]" />
-                    <span className="text-xs text-[#414846]">
+                    <span className="w-2.5 h-2.5 rounded-full bg-[var(--border-subtle)]" />
+                    <span className="text-xs text-[var(--text-secondary)]">
                       Occupied
                     </span>
                   </div>
@@ -1096,7 +1001,7 @@ export default function BookTablePage() {
               {/* ZONES                                                         */}
               {/* ============================================================ */}
 
-              <div className="flex items-center gap-2 overflow-x-auto pb-2">
+              <div className="flex flex-wrap items-center gap-2 pb-2">
 
                 {[
                   ['all', 'All Atmospheres'],
@@ -1114,8 +1019,8 @@ export default function BookTablePage() {
                       }
                       className={`px-5 py-2.5 rounded-full text-sm font-semibold whitespace-nowrap transition-all ${
                         activeZone === value
-                          ? 'bg-[#01261f] text-white shadow-sm'
-                          : 'bg-[#f6f3f2] text-[#414846] hover:text-[#1c1b1b]'
+                          ? 'bg-[var(--brand-primary)] text-white shadow-sm'
+                          : 'bg-[var(--surface-muted)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                       }`}
                     >
                       {label}
@@ -1129,25 +1034,23 @@ export default function BookTablePage() {
               {/* TABLE MAP                                                     */}
               {/* ============================================================ */}
 
-              <div className="relative bg-white rounded-xl shadow-md p-6 overflow-hidden min-h-[440px]">
+              <div className="relative bg-surface border border-border rounded-xl shadow-md p-6 overflow-hidden min-h-[440px]">
 
                 <div
                   className="absolute inset-0 opacity-[0.035] pointer-events-none"
                   style={{
                     backgroundImage:
-                      'radial-gradient(#01261f 1px, transparent 1px)',
+                      'radial-gradient(var(--brand-primary) 1px, transparent 1px)',
                     backgroundSize:
                       '24px 24px',
                   }}
                 />
 
-                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-[#414846] relative z-10 pb-4 border-b border-[#f0edec]">
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-[var(--text-secondary)] relative z-10 pb-4 border-b border-[var(--surface-subtle)]">
 
                   <div className="flex items-center gap-2">
 
-                    <span className="material-symbols-outlined text-[18px]">
-                      grid_view
-                    </span>
+                    <MaterialIcon name="grid_view" className="h-4 w-4 text-[18px]" />
 
                     <span className="text-xs tracking-wider uppercase font-semibold">
                       {restaurantLocation}
@@ -1155,20 +1058,20 @@ export default function BookTablePage() {
 
                   </div>
 
-                  <span className="text-xs italic text-[#934a2d]">
+                  <span className="text-xs italic text-[var(--brand-secondary)]">
                     Live Table Availability
                   </span>
 
                 </div>
 
                 {availabilityLoading && (
-                  <div className="absolute inset-0 z-30 bg-white/70 backdrop-blur-[1px] flex items-center justify-center">
+                  <div className="absolute inset-0 z-30 bg-surface/80 backdrop-blur-[1px] flex items-center justify-center">
 
-                    <div className="flex items-center gap-3 bg-white px-5 py-3 rounded-full shadow-lg">
+                    <div className="flex items-center gap-3 bg-surface border border-border px-5 py-3 rounded-full shadow-lg">
 
-                      <div className="w-5 h-5 border-2 border-[#01261f] border-t-transparent rounded-full animate-spin" />
+                      <div className="w-5 h-5 border-2 border-[var(--brand-primary)] border-t-transparent rounded-full animate-spin" />
 
-                      <span className="text-sm font-semibold text-[#01261f]">
+                      <span className="text-sm font-semibold text-text-primary">
                         Checking availability...
                       </span>
 
@@ -1182,19 +1085,17 @@ export default function BookTablePage() {
                 {filteredTables.length === 0 ? (
                   <div className="min-h-[320px] flex flex-col items-center justify-center text-center">
 
-                    <div className="w-14 h-14 rounded-full bg-[#f6f3f2] flex items-center justify-center">
+                    <div className="w-14 h-14 rounded-full bg-[var(--surface-muted)] flex items-center justify-center">
 
-                      <span className="material-symbols-outlined text-[#01261f] text-2xl">
-                        table_restaurant
-                      </span>
+                      <MaterialIcon name="table_restaurant" className="h-4 w-4 text-[var(--brand-primary)] text-2xl" />
 
                     </div>
 
-                    <h3 className="mt-4 font-serif text-xl font-semibold text-[#01261f]">
+                    <h3 className="mt-4 font-serif text-xl font-semibold text-text-primary">
                       No tables found
                     </h3>
 
-                    <p className="mt-2 text-sm text-[#414846]">
+                    <p className="mt-2 text-sm text-[var(--text-secondary)]">
                       Try another atmosphere or change
                       your reservation time.
                     </p>
@@ -1245,10 +1146,10 @@ export default function BookTablePage() {
                             }
                             className={`group relative text-left rounded-xl p-4 border transition-all duration-300 ${
                               selected
-                                ? 'border-[#01261f] bg-[#f6f3f2] shadow-lg ring-2 ring-[#c5eadf]'
+                                ? 'border-[var(--brand-primary)] bg-[var(--surface-muted)] shadow-lg ring-2 ring-[var(--success-soft)]'
                                 : selectable
-                                ? 'border-[#e5e2e1] bg-white hover:border-[#01261f] hover:shadow-md'
-                                : 'border-[#ebe7e7] bg-[#f6f3f2] opacity-70 cursor-not-allowed'
+                                ? 'border-[var(--border-subtle)] bg-surface hover:border-[var(--brand-secondary)] hover:shadow-md'
+                                : 'border-[var(--surface-subtle)] bg-[var(--surface-muted)] opacity-70 cursor-not-allowed'
                             }`}
                           >
 
@@ -1262,28 +1163,28 @@ export default function BookTablePage() {
                                     className={`w-3 h-3 rounded-full ${
                                       status ===
                                       'available'
-                                        ? 'bg-[#01261f]'
+                                        ? 'bg-[var(--brand-primary)]'
                                         : status ===
                                           'reserved'
-                                        ? 'bg-[#934a2d]'
-                                        : 'bg-[#dcd9d9]'
+                                        ? 'bg-[var(--brand-secondary)]'
+                                        : 'bg-[var(--border-subtle)]'
                                     }`}
                                   />
 
-                                  <span className="font-semibold text-[#01261f]">
+                                  <span className="font-semibold text-text-primary">
                                     Table {number}
                                   </span>
 
                                 </div>
 
-                                <span className="mt-1 block text-xs text-[#414846]">
+                                <span className="mt-1 block text-xs text-[var(--text-secondary)]">
                                   {seating}
                                 </span>
 
                               </div>
 
                               {selected && (
-                                <span className="bg-[#01261f] text-white text-[10px] uppercase tracking-wider font-bold px-2 py-1 rounded-full">
+                                <span className="bg-[var(--brand-primary)] text-white text-[10px] uppercase tracking-wider font-bold px-2 py-1 rounded-full">
                                   Selected
                                 </span>
                               )}
@@ -1291,21 +1192,21 @@ export default function BookTablePage() {
                               {!selected &&
                                 status ===
                                   'available' && (
-                                  <span className="bg-[#c5eadf] text-[#01261f] text-[10px] font-bold px-2 py-1 rounded-full">
+                                  <span className="bg-[var(--success-soft)] text-[var(--success)] text-[10px] font-bold px-2 py-1 rounded-full">
                                     Available
                                   </span>
                                 )}
 
                               {status ===
                                 'reserved' && (
-                                <span className="bg-[#934a2d] text-white text-[10px] uppercase tracking-wider font-semibold px-2 py-1 rounded-full">
+                                <span className="bg-[var(--brand-secondary)] text-white text-[10px] uppercase tracking-wider font-semibold px-2 py-1 rounded-full">
                                   Reserved
                                 </span>
                               )}
 
                               {status ===
                                 'occupied' && (
-                                <span className="bg-[#e5e2e1] text-[#414846] text-[10px] uppercase tracking-wider font-semibold px-2 py-1 rounded-full">
+                                <span className="bg-[var(--border-subtle)] text-[var(--text-secondary)] text-[10px] uppercase tracking-wider font-semibold px-2 py-1 rounded-full">
                                   Occupied
                                 </span>
                               )}
@@ -1319,17 +1220,15 @@ export default function BookTablePage() {
                                   : ''
                               } ${
                                 selected
-                                  ? 'bg-[#01261f] text-white'
+                                  ? 'bg-[var(--brand-primary)] text-white'
                                   : status ===
                                     'available'
-                                  ? 'bg-[#f0edec] text-[#01261f]'
-                                  : 'bg-[#e5e2e1] text-[#717976]'
+                                  ? 'bg-[var(--surface-subtle)] text-text-primary'
+                                  : 'bg-[var(--border-subtle)] text-[var(--text-muted)]'
                               }`}
                             >
 
-                              <span className="material-symbols-outlined text-xl">
-                                table_restaurant
-                              </span>
+                              <MaterialIcon name="table_restaurant" className="h-4 w-4 text-xl" />
 
                               <span className="text-xs font-semibold mt-1">
                                 {table.capacity}{' '}
@@ -1341,7 +1240,7 @@ export default function BookTablePage() {
 
                             </div>
 
-                            <div className="mt-3 text-xs text-[#414846]">
+                            <div className="mt-3 text-xs text-[var(--text-secondary)]">
                               {getCapacityLabel(
                                 table.capacity
                               )}
@@ -1357,19 +1256,17 @@ export default function BookTablePage() {
 
                 {/* TABLE COUNT */}
 
-                <div className="flex flex-wrap items-center justify-between gap-3 text-[#414846] pt-4 border-t border-[#f0edec] text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-3 text-[var(--text-secondary)] pt-4 border-t border-[var(--surface-subtle)] text-xs">
 
                   <span className="flex items-center gap-1">
 
-                    <span className="material-symbols-outlined text-[14px]">
-                      touch_app
-                    </span>
+                    <MaterialIcon name="touch_app" className="h-4 w-4 text-[14px]" />
 
                     Select an available table
 
                   </span>
 
-                  <span className="text-[#01261f] font-semibold">
+                  <span className="text-text-primary font-semibold">
                     {availableTableIds.length}{' '}
                     available
                   </span>
@@ -1383,15 +1280,13 @@ export default function BookTablePage() {
               {/* ============================================================ */}
 
               {selectedTable && (
-                <div className="bg-white rounded-xl p-6 shadow-md">
+                <div className="bg-surface border border-border rounded-xl p-6 shadow-md">
 
                   <div className="flex flex-col md:flex-row gap-6">
 
-                    <div className="w-full md:w-48 h-32 rounded-lg bg-[#f6f3f2] flex items-center justify-center shrink-0">
+                    <div className="w-full md:w-48 h-32 rounded-lg bg-[var(--surface-muted)] flex items-center justify-center shrink-0">
 
-                      <span className="material-symbols-outlined text-5xl text-[#01261f]">
-                        table_restaurant
-                      </span>
+                      <MaterialIcon name="table_restaurant" className="h-8 w-8 text-text-primary" />
 
                     </div>
 
@@ -1403,7 +1298,7 @@ export default function BookTablePage() {
 
                           <div className="flex items-center gap-2">
 
-                            <h3 className="font-serif text-2xl text-[#01261f] font-semibold">
+                            <h3 className="font-serif text-2xl text-text-primary font-semibold">
                               Table{' '}
                               {normalizeTableNumber(
                                 selectedTable
@@ -1414,13 +1309,11 @@ export default function BookTablePage() {
                               )}
                             </h3>
 
-                            <span className="material-symbols-outlined text-[#934a2d] text-[20px]">
-                              star
-                            </span>
+                            <MaterialIcon name="star" className="h-4 w-4 text-[var(--brand-secondary)] text-[20px]" />
 
                           </div>
 
-                          <span className="px-3 py-1 rounded-full bg-[#c5eadf] text-[#01261f] text-xs font-semibold whitespace-nowrap">
+                          <span className="px-3 py-1 rounded-full bg-[var(--success-soft)] text-[var(--success)] text-xs font-semibold whitespace-nowrap">
                             {getCapacityLabel(
                               selectedTable.capacity
                             )}
@@ -1428,7 +1321,7 @@ export default function BookTablePage() {
 
                         </div>
 
-                        <p className="text-sm leading-relaxed text-[#414846] mb-4">
+                        <p className="text-sm leading-relaxed text-[var(--text-secondary)] mb-4">
                           {getTableDescription(
                             selectedTable
                           )}
@@ -1436,15 +1329,15 @@ export default function BookTablePage() {
 
                       </div>
 
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-3 border-t border-[#f0edec]">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-3 border-t border-[var(--surface-subtle)]">
 
                         <div>
 
-                          <span className="text-[10px] text-[#414846] uppercase tracking-wider block">
+                          <span className="text-[10px] text-[var(--text-secondary)] uppercase tracking-wider block">
                             Seating Type
                           </span>
 
-                          <span className="text-sm text-[#1c1b1b] font-semibold">
+                          <span className="text-sm text-[var(--text-primary)] font-semibold">
                             {selectedTable.seating_type ||
                               'Standard Dining'}
                           </span>
@@ -1453,11 +1346,11 @@ export default function BookTablePage() {
 
                         <div>
 
-                          <span className="text-[10px] text-[#414846] uppercase tracking-wider block">
+                          <span className="text-[10px] text-[var(--text-secondary)] uppercase tracking-wider block">
                             Capacity
                           </span>
 
-                          <span className="text-sm text-[#1c1b1b] font-semibold">
+                          <span className="text-sm text-[var(--text-primary)] font-semibold">
                             {selectedTable.capacity}{' '}
                             seats
                           </span>
@@ -1466,11 +1359,11 @@ export default function BookTablePage() {
 
                         <div>
 
-                          <span className="text-[10px] text-[#414846] uppercase tracking-wider block">
+                          <span className="text-[10px] text-[var(--text-secondary)] uppercase tracking-wider block">
                             Availability
                           </span>
 
-                          <span className="text-sm text-[#01261f] font-semibold">
+                          <span className="text-sm text-[var(--success)] font-semibold">
                             Available
                           </span>
 
@@ -1489,15 +1382,15 @@ export default function BookTablePage() {
               {/* GUEST + OCCASION                                             */}
               {/* ============================================================ */}
 
-              <div className="bg-white rounded-xl p-6 shadow-md">
+              <div className="bg-surface border border-border rounded-xl p-6 shadow-md">
 
                 <div className="mb-5">
 
-                  <span className="text-xs text-[#934a2d] uppercase tracking-widest font-semibold">
+                  <span className="text-xs text-[var(--brand-secondary)] uppercase tracking-widest font-semibold">
                     Step 02 • Guest & Occasion
                   </span>
 
-                  <h2 className="font-serif text-2xl text-[#01261f] font-semibold mt-1">
+                  <h2 className="font-serif text-2xl text-text-primary font-semibold mt-1">
                     Make Your Reservation Personal
                   </h2>
 
@@ -1507,7 +1400,7 @@ export default function BookTablePage() {
 
                   <div>
 
-                    <label className="block text-xs font-semibold text-[#414846] mb-2">
+                    <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-2">
                       Occasion
                     </label>
 
@@ -1518,7 +1411,7 @@ export default function BookTablePage() {
                           e.target.value
                         )
                       }
-                      className="w-full rounded-lg border border-[#e5e2e1] bg-[#fcf9f8] px-4 py-3 text-sm outline-none focus:border-[#01261f]"
+                      className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--page-background)] px-4 py-3 text-sm outline-none focus:border-[var(--brand-primary)]"
                     >
 
                       <option value="">
@@ -1551,7 +1444,7 @@ export default function BookTablePage() {
 
                   <div>
 
-                    <label className="block text-xs font-semibold text-[#414846] mb-2">
+                    <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-2">
                       Special Requests
                     </label>
 
@@ -1564,7 +1457,7 @@ export default function BookTablePage() {
                         )
                       }
                       placeholder="Window seat, accessibility, etc."
-                      className="w-full rounded-lg border border-[#e5e2e1] bg-[#fcf9f8] px-4 py-3 text-sm outline-none focus:border-[#01261f]"
+                      className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--page-background)] px-4 py-3 text-sm outline-none focus:border-[var(--brand-primary)]"
                     />
 
                   </div>
@@ -1581,15 +1474,15 @@ export default function BookTablePage() {
 
             <div className="lg:col-span-4 flex flex-col gap-6 lg:sticky lg:top-28">
 
-              <div className="bg-white rounded-xl p-6 shadow-xl flex flex-col gap-6">
+              <div className="bg-surface border border-border rounded-xl p-6 shadow-xl flex flex-col gap-6">
 
-                <div className="pb-4 border-b border-[#f0edec]">
+                <div className="pb-4 border-b border-[var(--surface-subtle)]">
 
-                  <span className="text-xs text-[#934a2d] uppercase tracking-wider font-semibold">
+                  <span className="text-xs text-[var(--brand-secondary)] uppercase tracking-wider font-semibold">
                     Reservation Overview
                   </span>
 
-                  <h2 className="font-serif text-2xl text-[#01261f] mt-1 font-semibold">
+                  <h2 className="font-serif text-2xl text-text-primary mt-1 font-semibold">
                     Summary
                   </h2>
 
@@ -1601,25 +1494,23 @@ export default function BookTablePage() {
 
                   <div className="flex items-start gap-3">
 
-                    <div className="w-8 h-8 rounded-full bg-[#f0edec] flex items-center justify-center shrink-0">
+                    <div className="w-8 h-8 rounded-full bg-[var(--surface-subtle)] flex items-center justify-center shrink-0">
 
-                      <span className="material-symbols-outlined text-[#01261f] text-[18px]">
-                        restaurant
-                      </span>
+                      <MaterialIcon name="restaurant" className="h-4 w-4 text-text-primary" />
 
                     </div>
 
                     <div>
 
-                      <span className="text-[10px] text-[#414846] block">
+                      <span className="text-[10px] text-[var(--text-secondary)] block">
                         Venue
                       </span>
 
-                      <span className="text-sm text-[#1c1b1b] font-bold">
+                      <span className="text-sm text-[var(--text-primary)] font-bold">
                         {restaurant.name}
                       </span>
 
-                      <span className="text-sm text-[#414846] block">
+                      <span className="text-sm text-[var(--text-secondary)] block">
                         {restaurantLocation}
                       </span>
 
@@ -1631,33 +1522,31 @@ export default function BookTablePage() {
 
                   <div className="flex items-start gap-3">
 
-                    <div className="w-8 h-8 rounded-full bg-[#f0edec] flex items-center justify-center shrink-0">
+                    <div className="w-8 h-8 rounded-full bg-[var(--surface-subtle)] flex items-center justify-center shrink-0">
 
-                      <span className="material-symbols-outlined text-[#01261f] text-[18px]">
-                        event
-                      </span>
+                      <MaterialIcon name="calendar_today" className="h-4 w-4 text-text-primary" />
 
                     </div>
 
                     <div>
 
-                      <span className="text-[10px] text-[#414846] block">
+                      <span className="text-[10px] text-[var(--text-secondary)] block">
                         Schedule & Party
                       </span>
 
-                      <span className="text-sm text-[#1c1b1b] font-semibold">
+                      <span className="text-sm text-[var(--text-primary)] font-semibold">
                         {formatDateForDisplay(
                           date
                         )}
                       </span>
 
-                      <span className="text-sm text-[#1c1b1b] font-semibold block">
+                      <span className="text-sm text-[var(--text-primary)] font-semibold block">
                         {formatTimeForDisplay(
                           time
                         )}
                       </span>
 
-                      <span className="text-sm text-[#414846] block">
+                      <span className="text-sm text-[var(--text-secondary)] block">
                         Party of {partySize}{' '}
                         {partySize === 1
                           ? 'guest'
@@ -1672,30 +1561,28 @@ export default function BookTablePage() {
 
                   <div className="flex items-start gap-3">
 
-                    <div className="w-8 h-8 rounded-full bg-[#f0edec] flex items-center justify-center shrink-0">
+                    <div className="w-8 h-8 rounded-full bg-[var(--surface-subtle)] flex items-center justify-center shrink-0">
 
-                      <span className="material-symbols-outlined text-[#01261f] text-[18px]">
-                        chair
-                      </span>
+                      <MaterialIcon name="table_restaurant" className="h-4 w-4 text-text-primary" />
 
                     </div>
 
                     <div>
 
-                      <span className="text-[10px] text-[#414846] block">
+                      <span className="text-[10px] text-[var(--text-secondary)] block">
                         Selected Table
                       </span>
 
                       {selectedTable ? (
                         <>
-                          <span className="text-sm text-[#01261f] font-bold">
+                          <span className="text-sm text-text-primary font-bold">
                             Table{' '}
                             {normalizeTableNumber(
                               selectedTable
                             )}
                           </span>
 
-                          <span className="text-sm text-[#414846] block">
+                          <span className="text-sm text-[var(--text-secondary)] block">
                             {getSeatingLabel(
                               selectedTable
                             )}{' '}
@@ -1705,7 +1592,7 @@ export default function BookTablePage() {
                           </span>
                         </>
                       ) : (
-                        <span className="text-sm text-[#414846]">
+                        <span className="text-sm text-[var(--text-secondary)]">
                           Choose a table
                         </span>
                       )}
@@ -1718,21 +1605,21 @@ export default function BookTablePage() {
 
                 {/* DEPOSIT */}
 
-                <div className="bg-[#f6f3f2] p-4 rounded-lg flex flex-col gap-2">
+                <div className="bg-[var(--surface-muted)] p-4 rounded-lg flex flex-col gap-2">
 
                   <div className="flex items-center justify-between">
 
-                    <span className="text-sm text-[#1c1b1b]">
+                    <span className="text-sm text-[var(--text-primary)]">
                       Reservation Deposit
                     </span>
 
-                    <span className="text-sm text-[#01261f] font-bold">
+                    <span className="text-sm text-text-primary font-bold">
                       500 ETB
                     </span>
 
                   </div>
 
-                  <div className="flex items-center justify-between text-[#414846] text-xs">
+                  <div className="flex items-center justify-between text-[var(--text-secondary)] text-xs">
 
                     <span>
                       Service & Reservation Hold
@@ -1744,7 +1631,7 @@ export default function BookTablePage() {
 
                   </div>
 
-                  <p className="text-[11px] text-[#414846] mt-1 leading-relaxed">
+                  <p className="text-[11px] text-[var(--text-secondary)] mt-1 leading-relaxed">
                     * Deposit information shown here
                     follows the reservation design.
                     Final payment handling can be
@@ -1756,7 +1643,7 @@ export default function BookTablePage() {
                 {/* ERROR */}
 
                 {bookingError && (
-                  <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+                  <div className="rounded-lg border border-error bg-error-soft px-4 py-3 text-sm text-error">
                     {bookingError}
                   </div>
                 )}
@@ -1773,7 +1660,7 @@ export default function BookTablePage() {
                       !selectedTable ||
                       availabilityLoading
                     }
-                    className="w-full py-4 px-6 rounded-lg bg-[#01261f] hover:bg-[#01261f]/90 disabled:opacity-50 disabled:cursor-not-allowed text-white text-center font-semibold transition-all duration-200 shadow-md flex items-center justify-center gap-2 group"
+                    className="w-full py-4 px-6 rounded-lg bg-[var(--brand-primary)] hover:bg-[var(--brand-primary)]/90 disabled:opacity-50 disabled:cursor-not-allowed text-white text-center font-semibold transition-all duration-200 shadow-md flex items-center justify-center gap-2 group"
                   >
 
                     {booking ? (
@@ -1790,9 +1677,7 @@ export default function BookTablePage() {
                           Continue to Guest & Occasion
                         </span>
 
-                        <span className="material-symbols-outlined text-[18px] group-hover:translate-x-1 transition-transform">
-                          arrow_forward
-                        </span>
+                        <MaterialIcon name="arrow_forward" className="h-4 w-4 text-[18px] group-hover:translate-x-1 transition-transform" />
                       </>
                     )}
 
@@ -1805,12 +1690,10 @@ export default function BookTablePage() {
                         `/restaurants/${restaurantId}`
                       )
                     }
-                    className="w-full py-2.5 text-center text-sm font-semibold text-[#414846] hover:text-[#01261f] transition-colors flex items-center justify-center gap-1.5"
+                    className="w-full py-2.5 text-center text-sm font-semibold text-[var(--text-secondary)] hover:text-[var(--brand-primary)] transition-colors flex items-center justify-center gap-1.5"
                   >
 
-                    <span className="material-symbols-outlined text-[16px]">
-                      chevron_left
-                    </span>
+                    <MaterialIcon name="chevron_left" className="h-4 w-4 text-[16px]" />
 
                     <span>
                       Back to Restaurant Details
@@ -1822,11 +1705,9 @@ export default function BookTablePage() {
 
                 {/* SECURITY */}
 
-                <div className="flex items-center justify-center gap-2 text-[#414846]/70 text-xs pt-2">
+                <div className="flex items-center justify-center gap-2 text-[var(--text-secondary)]/70 text-xs pt-2">
 
-                  <span className="material-symbols-outlined text-[14px]">
-                    shield
-                  </span>
+                  <MaterialIcon name="shield" className="h-4 w-4 text-[14px]" />
 
                   <span>
                     Live availability checked before booking
@@ -1842,104 +1723,7 @@ export default function BookTablePage() {
 
         </div>
 
-      </main>
-
-      {/* ================================================================== */}
-      {/* FOOTER                                                             */}
-      {/* ================================================================== */}
-
-      <footer className="w-full bg-[#f6f3f2] mt-12">
-
-        <div className="w-full px-5 lg:px-16 py-12">
-
-          <div className="max-w-7xl mx-auto">
-
-            <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-6 pb-6">
-
-              <div className="space-y-2">
-
-                <div className="flex items-center gap-3">
-
-                  <div className="h-7 w-7 rounded-md bg-[#1a3c34] flex items-center justify-center">
-
-                    <span className="material-symbols-outlined text-white text-[16px]">
-                      restaurant
-                    </span>
-
-                  </div>
-
-                  <span className="font-serif text-xl text-[#01261f] font-semibold">
-                    DINEET
-                  </span>
-
-                </div>
-
-                <p className="text-sm text-[#934a2d] italic">
-                  Ethiopian Hospitality Reimagined
-                </p>
-
-              </div>
-
-              <nav className="flex flex-wrap items-center gap-5">
-
-                <button
-                  type="button"
-                  className="text-sm text-[#414846] hover:text-[#1c1b1b]"
-                >
-                  About
-                </button>
-
-                <button
-                  type="button"
-                  className="text-sm text-[#414846] hover:text-[#1c1b1b]"
-                >
-                  For Restaurants
-                </button>
-
-                <button
-                  type="button"
-                  className="text-sm text-[#414846] hover:text-[#1c1b1b]"
-                >
-                  Contact
-                </button>
-
-                <button
-                  type="button"
-                  className="text-sm text-[#414846] hover:text-[#1c1b1b]"
-                >
-                  Privacy
-                </button>
-
-                <button
-                  type="button"
-                  className="text-sm text-[#414846] hover:text-[#1c1b1b]"
-                >
-                  Terms
-                </button>
-
-              </nav>
-
-            </div>
-
-            <div className="pt-4 flex flex-col sm:flex-row justify-between items-center gap-3 text-[#414846]">
-
-              <span className="text-xs">
-                © 2026 DINEET Hospitality Technologies.
-                All rights reserved.
-              </span>
-
-              <span className="text-xs">
-                Addis Ababa, Ethiopia
-              </span>
-
-            </div>
-
-          </div>
-
-        </div>
-
-      </footer>
-
+      </div>
     </div>
   );
 }

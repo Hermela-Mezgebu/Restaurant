@@ -3,8 +3,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 
-import { apiFetch } from '@/lib/api';
 import { getToken, getUser } from '@/lib/auth';
+import DemoModeBanner from '@/components/common/DemoModeBanner';
+import MaterialIcon from '@/components/common/MaterialIcon';
+import {
+  fetchRestaurantById,
+  fetchRestaurantTables,
+} from '@/lib/restaurantService';
 
 interface Restaurant {
   id: number;
@@ -152,8 +157,8 @@ const paymentMethods = [
   },
 ] as const;
 
-const logo =
-  'https://lh3.googleusercontent.com/aida/AEtjO1VmiDA6kGweXDO2uMwdqC1f5e9YN0GTQDKd9-UObpJ06dvmq89ZaNRhRxH3AxctZOAa5kIwjZU-_0tU0f0fMLzewvaEHzU1us2hYmULtN0LFE417dAC6GciXT0MS48A7Icl-7E1gqWGrmf7WeITtFv9E_VMOWOhikyCJ0n6WlrANnFJ22VSlfQnIQfg52HUMokEC7yNsnGUyhkKm-8bB9b8Zecl57kylrakP7q98zPEW5VRXCphSP2AW30';
+const paymentHeadlineNote =
+  'Payment gateway selection saved as pending until confirmed with the backend.';
 
 function readSession<T>(key: string, fallback: T): T {
   if (typeof window === 'undefined') {
@@ -276,6 +281,7 @@ export default function PaymentPage() {
   const [loading, setLoading] = useState(true);
   const [continuing, setContinuing] = useState(false);
   const [error, setError] = useState('');
+  const [isDemoMode, setIsDemoMode] = useState(false);
 
   const deposit = 500;
 
@@ -336,25 +342,21 @@ export default function PaymentPage() {
 
     const load = async () => {
       try {
-        const [restaurantResponse, tablesResponse] =
+        const [restaurantResult, tablesResult] =
           await Promise.all([
-            apiFetch<ApiResponse<Restaurant>>(
-              `/restaurants/${restaurantId}`
-            ),
-
-            apiFetch<ApiResponse<Table[]>>(
-              `/restaurants/${restaurantId}/tables`
-            ),
+            fetchRestaurantById(restaurantId),
+            fetchRestaurantTables(restaurantId),
           ]);
 
-        setRestaurant(restaurantResponse.data ?? null);
+        setRestaurant((restaurantResult.restaurant as Restaurant) ?? null);
 
         const selectedTable =
-          (tablesResponse.data ?? []).find(
+          (tablesResult.tables as unknown as Table[]).find(
             (item) => item.id === tableId
           ) ?? null;
 
         setTable(selectedTable);
+        setIsDemoMode(restaurantResult.isDemo || tablesResult.isDemo);
 
         const savedCustomization =
           readSession<ReservationCustomization>(
@@ -401,7 +403,7 @@ export default function PaymentPage() {
       party_size: String(partySize),
     });
 
-    return `/restaurants/${restaurantId}/book/requests?${query.toString()}`;
+    return `/restaurants/${restaurantId}/reserve/requests?${query.toString()}`;
   }, [
     restaurantId,
     tableId,
@@ -418,7 +420,7 @@ export default function PaymentPage() {
       party_size: String(partySize),
     });
 
-    return `/restaurants/${restaurantId}/book/confirm?${query.toString()}`;
+    return `/restaurants/${restaurantId}/reserve/confirm?${query.toString()}`;
   }, [
     restaurantId,
     tableId,
@@ -521,54 +523,24 @@ export default function PaymentPage() {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-surface flex items-center justify-center font-body-md text-on-surface-variant">
+      <div className="bg-surface py-24 flex items-center justify-center font-body-md text-on-surface-variant">
         Loading secure payment workspace…
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen bg-surface font-body-md text-on-surface antialiased">
-      {/* HEADER */}
-      <header className="fixed top-0 w-full z-50 bg-surface/90 backdrop-blur-xl shadow-[0_1px_8px_rgba(0,0,0,0.04)]">
-        <div className="h-20 w-full px-container-padding-mobile lg:px-container-padding-desktop flex items-center justify-between">
-          <a
-            className="flex items-center gap-3 group"
-            href={`/restaurants/${restaurantId}`}
-          >
-            <img
-              alt="DINEET logo"
-              className="h-8 w-auto object-contain"
-              src={logo}
-            />
-
-            <span className="font-headline-sm text-headline-sm text-primary tracking-tight">
-              DINEET
-            </span>
-          </a>
-
-          <div className="flex items-center gap-stack-sm">
-            <div className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-full bg-surface-container-low text-on-surface-variant">
-              <span className="material-symbols-outlined text-[18px] text-secondary">
-                location_on
-              </span>
-
-              <span className="font-label-sm text-label-sm tracking-wide">
-                Addis Ababa
-              </span>
-            </div>
-
-            <div className="w-8 h-8 rounded-full bg-primary flex items-center justify-center">
-              <span className="material-symbols-outlined text-on-primary text-[18px]">
-                person
-              </span>
-            </div>
-          </div>
+    <div className="bg-surface font-body-md text-on-surface antialiased">
+      {isDemoMode && (
+        <div className="w-full max-w-7xl mx-auto px-container-padding-mobile lg:px-container-padding-desktop pt-4">
+          <DemoModeBanner
+            message="Demo Mode: Payment processing is disabled while the backend server is offline. No real payments or reservations can be submitted."
+          />
         </div>
-      </header>
+      )}
 
       {/* MAIN */}
-      <main className="w-full pt-20 bg-surface min-h-screen">
+      <div className="w-full bg-surface">
         {/* PROGRESS BAR */}
         <div className="w-full bg-surface-container-low px-container-padding-mobile lg:px-container-padding-desktop py-stack-md">
           <div className="max-w-7xl mx-auto flex flex-col md:flex-row items-center justify-between gap-4">
@@ -606,9 +578,7 @@ export default function PaymentPage() {
                       }`}
                     >
                       {icon === 'check' ? (
-                        <span className="material-symbols-outlined text-[16px]">
-                          check
-                        </span>
+                        <MaterialIcon name="check" className="h-4 w-4 text-[16px]" />
                       ) : (
                         <span className="font-label-sm text-label-sm">
                           {icon}
@@ -685,9 +655,7 @@ export default function PaymentPage() {
           {/* ERROR */}
           {error && (
             <div className="mb-6 rounded-lg bg-error-container text-on-error-container px-4 py-3 flex items-start gap-3">
-              <span className="material-symbols-outlined text-[20px]">
-                error
-              </span>
+              <MaterialIcon name="error" className="h-4 w-4 text-[20px]" />
 
               <span>{error}</span>
             </div>
@@ -701,9 +669,7 @@ export default function PaymentPage() {
                 <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-6">
                   <div>
                     <div className="flex items-center gap-2">
-                      <span className="material-symbols-outlined text-primary">
-                        payments
-                      </span>
+                      <MaterialIcon name="payments" className="h-4 w-4 text-primary" />
 
                       <h2 className="font-headline-sm text-headline-sm text-primary">
                         Choose Your Payment Method
@@ -746,9 +712,10 @@ export default function PaymentPage() {
                                   : 'bg-surface-container-highest text-primary'
                             }`}
                           >
-                            <span className="material-symbols-outlined text-[22px]">
-                              {item.icon}
-                            </span>
+                            <MaterialIcon
+                              name={item.icon}
+                              className="h-[22px] w-[22px]"
+                            />
                           </div>
 
                           <div>
@@ -795,9 +762,7 @@ export default function PaymentPage() {
                       </span>
 
                       <span className="font-label-sm text-label-sm text-primary flex items-center gap-1 font-semibold">
-                        <span className="material-symbols-outlined text-[16px]">
-                          verified
-                        </span>
+                        <MaterialIcon name="verified" className="h-4 w-4 text-[16px]" />
 
                         Provider-ready
                       </span>
@@ -851,9 +816,7 @@ export default function PaymentPage() {
                     </div>
 
                     <div className="mt-5 flex items-start gap-3 p-4 rounded-lg bg-surface-container">
-                      <span className="material-symbols-outlined text-secondary text-[20px] mt-0.5">
-                        info
-                      </span>
+                      <MaterialIcon name="info" className="h-4 w-4 text-secondary text-[20px] mt-0.5" />
 
                       <p className="font-body-md text-[14px] text-on-surface-variant leading-relaxed">
                         Live Telebirr authorization is not
@@ -869,9 +832,7 @@ export default function PaymentPage() {
                 {method === 'points' && (
                   <div className="mt-6 p-5 bg-surface-container-low rounded-xl">
                     <div className="flex items-start gap-3">
-                      <span className="material-symbols-outlined text-secondary text-[20px]">
-                        stars
-                      </span>
+                      <MaterialIcon name="stars" className="h-4 w-4 text-secondary text-[20px]" />
 
                       <div>
                         <h3 className="font-label-md text-label-md text-primary font-bold">
@@ -895,9 +856,7 @@ export default function PaymentPage() {
                   method !== 'points' && (
                     <div className="mt-6 p-5 bg-surface-container-low rounded-xl">
                       <div className="flex items-start gap-3">
-                        <span className="material-symbols-outlined text-secondary text-[20px]">
-                          info
-                        </span>
+                        <MaterialIcon name="info" className="h-4 w-4 text-secondary text-[20px]" />
 
                         <div>
                           <h3 className="font-label-md text-label-md text-primary font-bold">
@@ -921,25 +880,19 @@ export default function PaymentPage() {
                 <div className="mt-6 pt-5 border-t border-outline-variant/40">
                   <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-on-surface-variant font-label-sm text-[12px]">
                     <span className="flex items-center gap-1">
-                      <span className="material-symbols-outlined text-[16px] text-primary">
-                        lock
-                      </span>
+                      <MaterialIcon name="lock" className="h-4 w-4 text-[16px] text-primary" />
 
                       Secure booking
                     </span>
 
                     <span className="flex items-center gap-1">
-                      <span className="material-symbols-outlined text-[16px] text-secondary">
-                        verified_user
-                      </span>
+                      <MaterialIcon name="verified_user" className="h-4 w-4 text-[16px] text-secondary" />
 
                       Deposit protected
                     </span>
 
                     <span className="flex items-center gap-1">
-                      <span className="material-symbols-outlined text-[16px] text-primary">
-                        location_on
-                      </span>
+                      <MaterialIcon name="location_on" className="h-4 w-4 text-[16px] text-primary" />
 
                       Addis Ababa
                     </span>
@@ -950,9 +903,7 @@ export default function PaymentPage() {
               {/* PAYMENT POLICY */}
               <div className="bg-surface-container-lowest rounded-xl p-6 sm:p-8 shadow-sm">
                 <div className="flex items-center gap-2 mb-4">
-                  <span className="material-symbols-outlined text-secondary">
-                    policy
-                  </span>
+                  <MaterialIcon name="policy" className="h-4 w-4 text-secondary" />
 
                   <h2 className="font-headline-sm text-headline-sm text-primary">
                     Deposit Policy
@@ -961,9 +912,7 @@ export default function PaymentPage() {
 
                 <div className="space-y-3">
                   <div className="flex items-start gap-3">
-                    <span className="material-symbols-outlined text-[18px] text-primary mt-0.5">
-                      check_circle
-                    </span>
+                    <MaterialIcon name="check_circle" className="h-4 w-4 text-[18px] text-primary mt-0.5" />
 
                     <p className="font-body-md text-body-md text-on-surface-variant">
                       Your {deposit.toLocaleString()} ETB
@@ -973,9 +922,7 @@ export default function PaymentPage() {
                   </div>
 
                   <div className="flex items-start gap-3">
-                    <span className="material-symbols-outlined text-[18px] text-primary mt-0.5">
-                      check_circle
-                    </span>
+                    <MaterialIcon name="check_circle" className="h-4 w-4 text-[18px] text-primary mt-0.5" />
 
                     <p className="font-body-md text-body-md text-on-surface-variant">
                       Selected experience add-ons are included
@@ -984,9 +931,7 @@ export default function PaymentPage() {
                   </div>
 
                   <div className="flex items-start gap-3">
-                    <span className="material-symbols-outlined text-[18px] text-primary mt-0.5">
-                      check_circle
-                    </span>
+                    <MaterialIcon name="check_circle" className="h-4 w-4 text-[18px] text-primary mt-0.5" />
 
                     <p className="font-body-md text-body-md text-on-surface-variant">
                       Final payment authorization will be
@@ -996,9 +941,7 @@ export default function PaymentPage() {
                   </div>
 
                   <div className="flex items-start gap-3">
-                    <span className="material-symbols-outlined text-[18px] text-secondary mt-0.5">
-                      schedule
-                    </span>
+                    <MaterialIcon name="schedule" className="h-4 w-4 text-[18px] text-secondary mt-0.5" />
 
                     <p className="font-body-md text-body-md text-on-surface-variant">
                       Please review the restaurant&apos;s
@@ -1016,9 +959,7 @@ export default function PaymentPage() {
                   onClick={() => router.push(backUrl)}
                   className="flex items-center gap-2 font-label-md text-label-md text-on-surface-variant hover:text-primary transition-colors"
                 >
-                  <span className="material-symbols-outlined text-[18px]">
-                    arrow_back
-                  </span>
+                  <MaterialIcon name="arrow_back" className="h-4 w-4 text-[18px]" />
 
                   Back to Requests
                 </button>
@@ -1035,9 +976,7 @@ export default function PaymentPage() {
                 {/* RESTAURANT */}
                 <div className="flex items-center gap-4 pb-5 border-b border-outline-variant/40">
                   <div className="w-16 h-16 rounded-lg bg-primary-container text-on-primary flex items-center justify-center shadow-sm">
-                    <span className="material-symbols-outlined text-3xl">
-                      restaurant
-                    </span>
+                    <MaterialIcon name="restaurant" className="h-4 w-4 text-3xl" />
                   </div>
 
                   <div className="min-w-0">
@@ -1135,9 +1074,7 @@ export default function PaymentPage() {
                           className="flex items-start justify-between gap-4"
                         >
                           <div className="flex items-start gap-2">
-                            <span className="material-symbols-outlined text-[17px] text-secondary mt-0.5">
-                              local_cafe
-                            </span>
+                            <MaterialIcon name="local_cafe" className="h-4 w-4 text-[17px] text-secondary mt-0.5" />
 
                             <div>
                               <span className="font-body-md text-body-md text-on-surface-variant">
@@ -1230,9 +1167,7 @@ export default function PaymentPage() {
 
                   {selectedAddons.includes('buna') && (
                     <div className="mt-3 flex items-start gap-2 rounded-lg bg-secondary-container px-3 py-2">
-                      <span className="material-symbols-outlined text-[17px] text-on-secondary-container">
-                        local_cafe
-                      </span>
+                      <MaterialIcon name="local_cafe" className="h-4 w-4 text-[17px] text-on-secondary-container" />
 
                       <p className="font-label-sm text-[11px] text-on-secondary-container leading-relaxed">
                         The 350 ETB Buna ceremony is credited
@@ -1270,9 +1205,7 @@ export default function PaymentPage() {
                     className="w-full bg-primary text-on-primary py-4 px-6 rounded-xl font-label-md text-label-md tracking-wide flex items-center justify-center gap-3 shadow-lg hover:shadow-xl hover:bg-primary-container disabled:opacity-60 transition-all"
                     type="button"
                   >
-                    <span className="material-symbols-outlined text-[20px]">
-                      lock
-                    </span>
+                    <MaterialIcon name="lock" className="h-4 w-4 text-[20px]" />
 
                     <span>
                       {continuing
@@ -1281,9 +1214,7 @@ export default function PaymentPage() {
                     </span>
 
                     {!continuing && (
-                      <span className="material-symbols-outlined text-[18px]">
-                        arrow_forward
-                      </span>
+                      <MaterialIcon name="arrow_forward" className="h-4 w-4 text-[18px]" />
                     )}
                   </button>
 
@@ -1300,9 +1231,7 @@ export default function PaymentPage() {
                   onClick={() => router.push(backUrl)}
                   className="w-full mt-3 py-2.5 px-4 text-center font-label-md text-label-md text-on-surface-variant hover:text-primary transition-colors flex items-center justify-center gap-1"
                 >
-                  <span className="material-symbols-outlined text-[16px]">
-                    arrow_back
-                  </span>
+                  <MaterialIcon name="arrow_back" className="h-4 w-4 text-[16px]" />
 
                   <span>Back to Requests</span>
                 </button>
@@ -1310,9 +1239,7 @@ export default function PaymentPage() {
                 {/* TRUST */}
                 <div className="mt-5 pt-5 border-t border-outline-variant/40 flex items-center justify-around text-center text-on-surface-variant/80">
                   <div className="flex flex-col items-center">
-                    <span className="material-symbols-outlined text-[20px] text-secondary">
-                      workspace_premium
-                    </span>
+                    <MaterialIcon name="workspace_premium" className="h-4 w-4 text-[20px] text-secondary" />
 
                     <span className="font-label-sm text-[11px] mt-1">
                       DINEET Verified
@@ -1322,9 +1249,7 @@ export default function PaymentPage() {
                   <div className="w-px h-6 bg-surface-container-high" />
 
                   <div className="flex flex-col items-center">
-                    <span className="material-symbols-outlined text-[20px] text-primary">
-                      security
-                    </span>
+                    <MaterialIcon name="security" className="h-4 w-4 text-[20px] text-primary" />
 
                     <span className="font-label-sm text-[11px] mt-1">
                       Secure Booking
@@ -1334,9 +1259,7 @@ export default function PaymentPage() {
                   <div className="w-px h-6 bg-surface-container-high" />
 
                   <div className="flex flex-col items-center">
-                    <span className="material-symbols-outlined text-[20px] text-tertiary">
-                      dinner_dining
-                    </span>
+                    <MaterialIcon name="dinner_dining" className="h-4 w-4 text-[20px] text-tertiary" />
 
                     <span className="font-label-sm text-[11px] mt-1">
                       Direct Restaurant
@@ -1353,9 +1276,7 @@ export default function PaymentPage() {
                       Ethiopian Hospitality
                     </span>
 
-                    <span className="material-symbols-outlined text-secondary-container">
-                      restaurant
-                    </span>
+                    <MaterialIcon name="restaurant" className="h-4 w-4 text-secondary-container" />
                   </div>
 
                   <p className="font-body-md text-body-md text-inverse-on-surface leading-relaxed">
@@ -1389,9 +1310,7 @@ export default function PaymentPage() {
                   href={`tel:${restaurant.phone}`}
                   className="p-4 rounded-lg bg-surface-container-low flex items-start gap-3 hover:bg-surface-container transition-colors"
                 >
-                  <span className="material-symbols-outlined text-secondary text-[20px]">
-                    support_agent
-                  </span>
+                  <MaterialIcon name="support_agent" className="h-4 w-4 text-secondary text-[20px]" />
 
                   <div>
                     <h4 className="font-label-md text-label-md text-primary">
@@ -1407,80 +1326,7 @@ export default function PaymentPage() {
             </aside>
           </div>
         </div>
-      </main>
-
-      {/* FOOTER */}
-      <footer className="w-full bg-surface-container-low mt-stack-lg">
-        <div className="w-full px-container-padding-mobile lg:px-container-padding-desktop py-stack-lg">
-          <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-stack-md pb-stack-md">
-            <div className="space-y-2">
-              <div className="flex items-center gap-3">
-                <img
-                  alt="DINEET logo"
-                  className="h-6 w-auto object-contain"
-                  src={logo}
-                />
-
-                <span className="font-headline-sm text-headline-sm text-primary tracking-tight">
-                  DINEET
-                </span>
-              </div>
-
-              <p className="font-body-md text-body-md text-secondary italic">
-                Ethiopian Hospitality Reimagined
-              </p>
-            </div>
-
-            <nav className="flex flex-wrap items-center gap-stack-sm lg:gap-stack-md">
-              <a
-                className="font-label-md text-label-md text-on-surface-variant"
-                href="#"
-              >
-                About
-              </a>
-
-              <a
-                className="font-label-md text-label-md text-on-surface-variant"
-                href="#"
-              >
-                For Restaurants
-              </a>
-
-              <a
-                className="font-label-md text-label-md text-on-surface-variant"
-                href="#"
-              >
-                Contact
-              </a>
-
-              <a
-                className="font-label-md text-label-md text-on-surface-variant"
-                href="#"
-              >
-                Privacy
-              </a>
-
-              <a
-                className="font-label-md text-label-md text-on-surface-variant"
-                href="#"
-              >
-                Terms
-              </a>
-            </nav>
-          </div>
-
-          <div className="pt-stack-sm flex flex-col sm:flex-row justify-between items-center gap-stack-sm text-on-surface-variant">
-            <span className="font-label-sm text-label-sm">
-              © 2024 DINEET Hospitality Technologies. All rights
-              reserved.
-            </span>
-
-            <span className="font-label-sm text-label-sm">
-              Addis Ababa, Ethiopia
-            </span>
-          </div>
-        </div>
-      </footer>
+      </div>
     </div>
   );
 }

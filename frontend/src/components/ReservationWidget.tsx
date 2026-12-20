@@ -191,14 +191,14 @@ export default function ReservationWidget({
   };
 
   return (
-    <div className="bg-gray-800 rounded-xl p-6 space-y-4">
-      <h3 className="text-lg font-semibold text-white">
+    <div className="bg-surface-muted rounded-xl p-6 space-y-4">
+      <h3 className="text-lg font-semibold text-text-primary">
         Make a Reservation
       </h3>
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div>
-          <label className="block text-sm text-gray-400 mb-1">
+          <label className="block text-sm text-text-secondary mb-1">
             Date
           </label>
 
@@ -212,12 +212,12 @@ export default function ReservationWidget({
               setAvailableTables([]);
             }}
             min={today}
-            className="w-full rounded-lg bg-gray-700 border border-gray-600 text-white px-3 py-2 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            className="w-full rounded-lg bg-surface-subtle border border-border text-text-primary px-3 py-2 focus:outline-none focus:ring-2 focus:ring-brand"
           />
         </div>
 
         <div>
-          <label className="block text-sm text-gray-400 mb-1">
+          <label className="block text-sm text-text-secondary mb-1">
             Time
           </label>
 
@@ -229,7 +229,7 @@ export default function ReservationWidget({
               setSuccess('');
               setAvailableTables([]);
             }}
-            className="w-full rounded-lg bg-gray-700 border border-gray-600 text-white px-3 py-2 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            className="w-full rounded-lg bg-surface-subtle border border-border text-text-primary px-3 py-2 focus:outline-none focus:ring-2 focus:ring-brand"
           >
             <option value="">
               Select time
@@ -249,7 +249,7 @@ export default function ReservationWidget({
         </div>
 
         <div>
-          <label className="block text-sm text-gray-400 mb-1">
+          <label className="block text-sm text-text-secondary mb-1">
             Party Size
           </label>
 
@@ -263,7 +263,7 @@ export default function ReservationWidget({
               setSuccess('');
               setAvailableTables([]);
             }}
-            className="w-full rounded-lg bg-gray-700 border border-gray-600 text-white px-3 py-2 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            className="w-full rounded-lg bg-surface-subtle border border-border text-text-primary px-3 py-2 focus:outline-none focus:ring-2 focus:ring-brand"
           >
             {Array.from(
               { length: 10 },
@@ -286,7 +286,7 @@ export default function ReservationWidget({
       <button
         onClick={handleSearch}
         disabled={loading}
-        className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-semibold py-2.5 px-4 rounded-lg transition disabled:opacity-50"
+        className="w-full bg-brand hover:bg-brand-hover text-white font-semibold py-2.5 px-4 rounded-lg transition disabled:opacity-50"
       >
         {loading
           ? 'Searching...'
@@ -294,20 +294,20 @@ export default function ReservationWidget({
       </button>
 
       {error && (
-        <div className="bg-red-900/30 border border-red-700 text-red-300 px-4 py-2 rounded-lg text-sm">
+        <div className="bg-error-soft/30 border border-error text-error px-4 py-2 rounded-lg text-sm">
           {error}
         </div>
       )}
 
       {success && (
-        <div className="bg-emerald-900/30 border border-emerald-700 text-emerald-300 px-4 py-2 rounded-lg text-sm">
+        <div className="bg-success-soft/30 border border-brand text-success px-4 py-2 rounded-lg text-sm">
           {success}
         </div>
       )}
 
       {availableTables.length > 0 && (
         <div>
-          <h4 className="text-white font-medium mb-3">
+          <h4 className="text-text-primary font-medium mb-3">
             Available Tables
           </h4>
 
@@ -323,25 +323,25 @@ export default function ReservationWidget({
                     bookingTableId ===
                     table.id
                   }
-                  className="bg-emerald-900/40 border border-emerald-600/50 rounded-lg p-3 text-center hover:bg-emerald-800/60 transition disabled:opacity-50"
+                  className="bg-success-soft/40 border border-brand/50 rounded-lg p-3 text-center text-text-primary hover:bg-surface-muted/60 transition disabled:opacity-50"
                 >
-                  <p className="text-white font-semibold">
+                  <p className="font-semibold">
                     Table{' '}
                     {table.table_number}
                   </p>
 
-                  <p className="text-emerald-300 text-sm">
+                  <p className="text-success text-sm">
                     Capacity:{' '}
                     {table.capacity}
                   </p>
 
-                  <p className="text-gray-400 text-xs mt-0.5">
+                  <p className="text-text-secondary text-xs mt-0.5">
                     {table.seating_type}
                   </p>
 
                   {bookingTableId ===
                     table.id && (
-                    <p className="text-xs text-emerald-300 mt-2">
+                    <p className="text-xs text-success mt-2">
                       Booking...
                     </p>
                   )}

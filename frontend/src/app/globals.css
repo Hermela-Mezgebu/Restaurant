@@ -1,33 +1,150 @@
 @import "tailwindcss";
 
-/* Class-based dark mode for the navbar toggle */
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
-  --background: #faf7f2;
-  --foreground: #29231d;
-  --card: #ffffff;
-  --primary: #c65d32;
-  --primary-hover: #a94b27;
-  --border: #e3d9cc;
+  color-scheme: light;
+  --brand-primary: #01261f;
+  --brand-primary-hover: #1a3c34;
+  --brand-secondary: #934a2d;
+  --brand-secondary-hover: #78351a;
+  --brand-accent: #ffe088;
+  --brand-accent-strong: #735c00;
+  --page-background: #fcf9f8;
+  --surface: #ffffff;
+  --surface-muted: #f6f3f2;
+  --surface-subtle: #f0edec;
+  --text-primary: #01261f;
+  --text-secondary: #414846;
+  --text-muted: #717976;
+  --border: #c1c8c4;
+  --border-subtle: #e5e2e1;
+  --success: #24634d;
+  --success-soft: #e8f3ed;
+  --warning: #8a6800;
+  --warning-soft: #fff7df;
+  --error: #a94335;
+  --error-soft: #fff1ed;
+  --info: #315f53;
+  --info-soft: #eaf2ef;
 }
 
 .dark {
-  --background: #181512;
-  --foreground: #f7f1e8;
-  --card: #241f1b;
-  --primary: #e27a4b;
-  --primary-hover: #ef8b5d;
-  --border: #40362e;
-}
-
-html {
-  background: var(--background);
-  color-scheme: light;
-}
-
-html.dark {
   color-scheme: dark;
+  --brand-primary: #16483b;
+  --brand-primary-hover: #1e5b4a;
+  --brand-secondary: #d29a72;
+  --brand-secondary-hover: #b7773c;
+  --brand-accent: #ffe088;
+  --brand-accent-strong: #ffe088;
+  --page-background: #01261f;
+  --surface: #12372f;
+  --surface-muted: #1a463b;
+  --surface-subtle: #214f43;
+  --text-primary: #fcf9f8;
+  --text-secondary: #e8eeeb;
+  --text-muted: #b8c5c0;
+  --border: #31564d;
+  --border-subtle: #24483f;
+  --success: #a8d7bd;
+  --success-soft: #194536;
+  --warning: #ffe088;
+  --warning-soft: #4a3e18;
+  --error: #ffb4a6;
+  --error-soft: #482923;
+  --info: #b7d8cd;
+  --info-soft: #1b4338;
+}
+
+@theme inline {
+  --color-brand: var(--brand-primary);
+  --color-brand-hover: var(--brand-primary-hover);
+  --color-brand-secondary: var(--brand-secondary);
+  --color-brand-secondary-hover: var(--brand-secondary-hover);
+  --color-brand-accent: var(--brand-accent);
+  --color-brand-accent-strong: var(--brand-accent-strong);
+  --color-page: var(--page-background);
+  --color-surface: var(--surface);
+  --color-surface-muted: var(--surface-muted);
+  --color-surface-subtle: var(--surface-subtle);
+  --color-text-primary: var(--text-primary);
+  --color-text-secondary: var(--text-secondary);
+  --color-text-muted: var(--text-muted);
+  --color-border: var(--border);
+  --color-border-subtle: var(--border-subtle);
+  --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
+  --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
+  --color-error: var(--error);
+  --color-error-soft: var(--error-soft);
+  --color-info: var(--info);
+  --color-info-soft: var(--info-soft);
+  --color-primary: var(--brand-primary);
+  --color-primary-container: var(--surface-muted);
+  --color-on-primary: #ffffff;
+  --color-on-primary-container: var(--text-primary);
+  --color-primary-fixed: var(--brand-primary);
+  --color-on-primary-fixed: #ffffff;
+  --color-secondary: var(--brand-secondary);
+  --color-secondary-container: var(--surface-muted);
+  --color-on-secondary: #ffffff;
+  --color-on-secondary-container: var(--text-primary);
+  --color-secondary-fixed: var(--brand-secondary);
+  --color-on-secondary-fixed: #ffffff;
+  --color-on-secondary-fixed-variant: var(--text-secondary);
+  --color-tertiary: var(--brand-accent-strong);
+  --color-tertiary-container: var(--warning-soft);
+  --color-on-tertiary-container: var(--text-primary);
+  --color-tertiary-fixed: var(--brand-accent);
+  --color-on-tertiary-fixed: var(--brand-primary);
+  --color-surface-container-lowest: var(--surface);
+  --color-surface-container-low: var(--surface-muted);
+  --color-surface-container: var(--surface-subtle);
+  --color-surface-container-high: var(--border-subtle);
+  --color-surface-container-highest: var(--border);
+  --color-surface-dim: var(--page-background);
+  --color-surface-tint: var(--brand-primary);
+  --color-on-surface: var(--text-primary);
+  --color-on-surface-variant: var(--text-secondary);
+  --color-inverse-surface: var(--brand-primary);
+  --color-inverse-on-surface: #ffffff;
+  --color-outline: var(--border);
+  --color-outline-variant: var(--border-subtle);
+  --color-error-container: var(--error-soft);
+  --color-on-error-container: var(--error);
+
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-serif: var(--font-playfair), Georgia, Cambria, "Times New Roman", serif;
+  --font-display-lg: var(--font-playfair), Georgia, serif;
+  --font-headline-md: var(--font-playfair), Georgia, serif;
+  --font-headline-sm: var(--font-playfair), Georgia, serif;
+  --font-body-lg: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-body-md: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-label-md: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-label-sm: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+
+  --text-display-lg: 2.75rem;
+  --text-display-lg--line-height: 1.15;
+  --text-headline-md: 2rem;
+  --text-headline-md--line-height: 1.2;
+  --text-headline-sm: 1.375rem;
+  --text-headline-sm--line-height: 1.3;
+  --text-body-lg: 1.125rem;
+  --text-body-lg--line-height: 1.65;
+  --text-body-md: 0.9375rem;
+  --text-body-md--line-height: 1.6;
+  --text-label-md: 0.875rem;
+  --text-label-md--line-height: 1.4;
+  --text-label-sm: 0.75rem;
+  --text-label-sm--line-height: 1.35;
+
+  --spacing-container-padding-mobile: 1.25rem;
+  --spacing-container-padding-desktop: 4rem;
+  --spacing-stack-sm: 1rem;
+  --spacing-stack-md: 1.5rem;
+  --spacing-stack-lg: 2.5rem;
+  --spacing-gutter: 2rem;
 }
 
 html,
@@ -35,10 +152,14 @@ body {
   min-height: 100%;
 }
 
+html {
+  background: var(--page-background);
+}
+
 body {
   margin: 0;
-  background: var(--background);
-  color: var(--foreground);
+  background: var(--page-background);
+  color: var(--text-primary);
   transition: background-color 0.2s ease, color 0.2s ease;
 }
 
@@ -52,8 +173,8 @@ a {
 }
 
 ::selection {
-  background: #c65d32;
-  color: #ffffff;
+  background: var(--brand-primary);
+  color: var(--surface);
 }
 
 ::-webkit-scrollbar {
@@ -61,7 +182,7 @@ a {
 }
 
 ::-webkit-scrollbar-track {
-  background: var(--background);
+  background: var(--page-background);
 }
 
 ::-webkit-scrollbar-thumb {
@@ -70,5 +191,5 @@ a {
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #a99b8d;
+  background: var(--text-muted);
 }

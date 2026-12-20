@@ -134,26 +134,26 @@ export default function TableMap({
   ) => {
     switch (status) {
       case 'available':
-        return 'bg-emerald-600 hover:bg-emerald-500 border-emerald-400 cursor-pointer';
+        return 'bg-brand hover:bg-brand-hover border-success text-white cursor-pointer';
 
       case 'reserved':
-        return 'bg-yellow-600 hover:bg-yellow-500 border-yellow-400 cursor-pointer';
+        return 'bg-warning hover:bg-warning-soft border-warning text-white cursor-pointer';
 
       case 'occupied':
-        return 'bg-red-600 border-red-400 cursor-not-allowed opacity-80';
+        return 'bg-error border-error text-white cursor-not-allowed opacity-80';
 
       case 'unavailable':
-        return 'bg-gray-600 border-gray-500 cursor-not-allowed opacity-70';
+        return 'bg-surface-subtle border-border text-text-primary cursor-not-allowed opacity-70';
 
       default:
-        return 'bg-gray-600 border-gray-400';
+        return 'bg-surface-subtle border-border text-text-primary';
     }
   };
 
   if (loading) {
     return (
       <div className="flex justify-center py-12">
-        <div className="animate-spin rounded-full h-8 w-8 border-t-2 border-emerald-500" />
+        <div className="animate-spin rounded-full h-8 w-8 border-t-2 border-success" />
       </div>
     );
   }
@@ -161,7 +161,7 @@ export default function TableMap({
   if (error) {
     return (
       <div className="text-center py-12">
-        <p className="text-red-400 text-sm">
+        <p className="text-error text-sm">
           {error}
         </p>
       </div>
@@ -170,7 +170,7 @@ export default function TableMap({
 
   if (tables.length === 0) {
     return (
-      <div className="text-center py-12 text-gray-400">
+      <div className="text-center py-12 text-text-secondary">
         <p>No tables configured</p>
       </div>
     );
@@ -192,11 +192,11 @@ export default function TableMap({
                 handleTableClick(table)
               }
               disabled={disabled}
-              className={`p-3 rounded-lg border-2 text-white text-center transition ${statusColor(
+              className={`p-3 rounded-lg border-2 text-center transition ${statusColor(
                 table.status
               )} ${
                 selectedId === table.id
-                  ? 'ring-2 ring-blue-400'
+                  ? 'ring-2 ring-brand'
                   : ''
               }`}
             >
@@ -223,29 +223,29 @@ export default function TableMap({
         })}
       </div>
 
-      <div className="flex flex-wrap gap-4 text-sm text-gray-400">
+      <div className="flex flex-wrap gap-4 text-sm text-text-secondary">
         <div className="flex items-center gap-2">
-          <div className="w-3 h-3 rounded-sm bg-emerald-600" />
+          <div className="w-3 h-3 rounded-sm bg-brand" />
           <span>Available</span>
         </div>
 
         <div className="flex items-center gap-2">
-          <div className="w-3 h-3 rounded-sm bg-yellow-600" />
+          <div className="w-3 h-3 rounded-sm bg-warning" />
           <span>Reserved</span>
         </div>
 
         <div className="flex items-center gap-2">
-          <div className="w-3 h-3 rounded-sm bg-red-600" />
+          <div className="w-3 h-3 rounded-sm bg-error" />
           <span>Occupied</span>
         </div>
 
         <div className="flex items-center gap-2">
-          <div className="w-3 h-3 rounded-sm bg-gray-600" />
+          <div className="w-3 h-3 rounded-sm bg-surface-subtle" />
           <span>Unavailable</span>
         </div>
 
         <div className="flex items-center gap-2">
-          <div className="w-3 h-3 rounded-sm bg-blue-400" />
+          <div className="w-3 h-3 rounded-sm bg-info" />
           <span>Selected</span>
         </div>
       </div>
